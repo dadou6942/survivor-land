@@ -236,12 +236,9 @@ export class Game {
       if (this.endTimer < 0) this.showEnd();
     }
 
-    const look = this.input.lookOffset(this.renderer.cam);
     this.renderer.render(this.paused ? 0 : dt, {
       viewer,
       cursor: this.input.cursor,
-      lookX: viewer === human ? look.x : 0,
-      lookY: viewer === human ? look.y : 0,
       spectating: viewer !== human,
       aimLine: viewer === human && touchMode ? this.input.aimLine : null,
     });

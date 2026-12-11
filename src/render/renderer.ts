@@ -18,9 +18,6 @@ export interface RenderView {
   viewer: Player;
   /** Position du curseur en pixels écran (null sur mobile). */
   cursor: { x: number; y: number } | null;
-  /** Décalage de caméra vers la visée, en unités monde. */
-  lookX: number;
-  lookY: number;
   /** Le joueur spectateur n'a pas de crosshair. */
   spectating: boolean;
   /** Ligne de visée tactile. */
@@ -37,6 +34,7 @@ export class Renderer {
   readonly minimapBase: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
+  private oceanGrad: CanvasGradient | null = null;
   private time = 0;
   private roofAlpha = new Map<number, number>();
   private hitMarker = 0;
@@ -196,6 +194,8 @@ export class Renderer {
     const { ctx, cam, world } = this;
     const v = view.viewer;
     this.time += dt;
+    // changement de joueur observé (spectateur) : transition de caméra
+    const switched = this.lastViewer !== null && this.lastViewer !== v;
     this.lastViewer = v;
 
     // Caméra
@@ -203,10 +203,7 @@ export class Renderer {
     else if (v.state === 'falling') cam.setZoomFactor(0.82);
     else cam.setZoomFactor(1);
     cam.update(dt);
-    const tx = v.x + view.lookX;
-    const ty = v.y + view.lookY;
-    if (cam.x === 0 && cam.y === 0) cam.snapTo(tx, ty);
-    cam.follow(tx, ty, dt);
+    cam.follow(v.x, v.y, dt, switched);
 
     this.fx.update(dt);
     this.hitMarker = Math.max(0, this.hitMarker - dt);
@@ -215,11 +212,10 @@ export class Renderer {
     this.stormFlash = Math.max(0, this.stormFlash - dt * 2);
     this.crossKick = damp(this.crossKick, 0, 9, dt);
 
-    const z = cam.zoom * this.dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#236fa6';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.setTransform(z, 0, 0, z, (cam.w / 2 - cam.x - cam.shakeX) * z, (cam.h / 2 - cam.y - cam.shakeY) * z);
+    ctx.setTransform(...cam.worldTransform(this.dpr));
 
     const L = cam.left - 60;
     const R = cam.right + 60;
@@ -227,6 +223,17 @@ export class Renderer {
     const B = cam.bottom + 60;
     const inView = (x: number, y: number, pad = 0): boolean => x > L - pad && x < R + pad && y > T - pad && y < B + pad;
 
+    // Au-delà de la carte : le même dégradé d'océan que le sol, sans cassure au bord
+    const size = this.world.map.size;
+    if (L < 0 || T < 0 || R > size || B > size) {
+      if (!this.oceanGrad) {
+        this.oceanGrad = ctx.createLinearGradient(0, 0, size, size);
+        this.oceanGrad.addColorStop(0, '#2c88c4');
+        this.oceanGrad.addColorStop(1, '#236fa6');
+      }
+      ctx.fillStyle = this.oceanGrad;
+      ctx.fillRect(L, T, R - L, B - T);
+    }
     // Sol : seule la portion visible de l'image est copiée
     this.drawGround(ctx, L, T, R, B);
     if (this.quality > 0) this.drawWater(ctx, inView);

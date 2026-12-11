@@ -201,18 +201,6 @@ export class InputManager {
     p.input.aimDist = Math.hypot(wx - p.x, wy - p.y);
   }
 
-  /** Décalage de caméra vers le curseur, en unités monde. */
-  lookOffset(cam: Camera): { x: number; y: number } {
-    if (this.touch?.enabled && this.touch.aimState.active) {
-      const a = this.touch.aimState;
-      return { x: a.x * 120, y: a.y * 120 };
-    }
-    if (!this.mouseActive) return { x: 0, y: 0 };
-    const dx = (this.mouseX - cam.w / 2) / cam.zoom;
-    const dy = (this.mouseY - cam.h / 2) / cam.zoom;
-    return { x: dx * 0.22, y: dy * 0.22 };
-  }
-
   get cursor(): { x: number; y: number } | null {
     return this.mouseActive && !this.touchMode ? { x: this.mouseX, y: this.mouseY } : null;
   }

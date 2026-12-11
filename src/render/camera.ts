@@ -30,12 +30,14 @@ export class Camera {
   }
 
   /**
-   * Zoom de base selon la taille de l'écran : ~820 unités visibles sur le petit côté,
-   * ~560 sur téléphone pour que les personnages restent lisibles sous le doigt.
+   * Zoom de base selon la taille de l'écran : ~820 unités visibles sur le petit côté à l'ordinateur.
+   * En tactile, ~560 unités en hauteur pour que les personnages restent lisibles sous le doigt,
+   * mais jamais moins de ~1100 en largeur : une tablette voit au moins autant qu'un téléphone,
+   * et un petit téléphone (iPhone SE) ne voit pas venir les ennemis trop tard.
    */
   private baseZoom(): number {
-    const span = this.touch ? 560 : 820;
-    return clamp(Math.min(this.w, this.h) / span, 0.5, 1.6) * this.userZoom;
+    const z = this.touch ? Math.min(this.h / 560, this.w / 1100) : Math.min(this.w, this.h) / 820;
+    return clamp(z, 0.5, 1.6) * this.userZoom;
   }
 
   /** Zoom au sol (hors avion et chute), pour la résolution du décor. */

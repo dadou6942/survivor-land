@@ -13,6 +13,8 @@ interface Waypoint {
 }
 
 const VIEW = 720;
+/** Durée (s) après l'atterrissage pendant laquelle un bot fouille plutôt que de chercher le combat. */
+const LOOT_PHASE = 45;
 
 /**
  * Cerveau d'un bot : parachutage, fouille, soins, fuite de la tempête et combat.
@@ -58,6 +60,14 @@ export class BotBrain {
   private unstickT = 0;
   private unstickDir = 1;
   private stuckCount = 0;
+  private zoneKey = -1;
+  private pathFrom: Building | null = null;
+  private pathTo: Building | null = null;
+  private replanT = 0;
+  private landedAt = -99;
+  private hurtAt = -99;
+  private lastShield = 0;
+  private zonePt: Waypoint | null = null;
 
   private jumpTarget: Waypoint | null = null;
   private jumpAt = 0;
@@ -92,6 +102,7 @@ export class BotBrain {
     }
     if (p.state === 'falling') {
       this.steerTo(this.jumpTarget?.x ?? p.x, this.jumpTarget?.y ?? p.y, 1);
+      this.landedAt = this.w.time;
       return;
     }
 
@@ -102,8 +113,13 @@ export class BotBrain {
     this.strafeT -= dt;
     this.aimErrT -= dt;
     this.roamUntil -= dt;
+    this.replanT -= dt;
 
-    if (p.hp < this.lastHp - 0.5) this.calmT = 0; // a pris des dégâts : se méfie
+    if (p.hp < this.lastHp - 0.5 || p.shield < this.lastShield - 0.5) {
+      this.calmT = 0; // a pris des dégâts : se méfie
+      this.hurtAt = this.w.time;
+    }
+    this.lastShield = p.shield;
     this.lastHp = p.hp;
 
     this.thinkT -= dt;
@@ -172,7 +188,10 @@ export class BotBrain {
     const { p, w } = this;
     const here = w.map.buildingAt(p.x, p.y);
     const def = currentDef(p);
-    const range = Math.min(1000, Math.max(VIEW, def.range * 0.9));
+    let range = Math.min(1000, Math.max(VIEW, def.range * 0.9));
+    // Juste après l'atterrissage, on fouille : pas de duel à distance tant qu'on n'est pas attaqué.
+    const looting = w.time - this.landedAt < LOOT_PHASE && w.time - this.hurtAt > 4;
+    if (looting) range = Math.min(range, 240);
 
     // Cible : l'ennemi visible le plus pertinent
     let best: Player | null = null;
@@ -194,7 +213,7 @@ export class BotBrain {
       }
     }
     if (best) {
-      if (best !== this.target) this.reactT = this.reaction * (0.7 + this.rng.next() * 0.6);
+      if (best !== this.target) this.reactT = this.reaction * (0.7 + this.rng.next() * 0.6) * (looting ? 1.8 : 1);
       this.target = best;
       this.targetVisible = true;
       this.lastSeenAt = w.time;
@@ -362,13 +381,16 @@ export class BotBrain {
     const inp = p.input;
     const z = w.zone;
 
-    // 1. La tempête
-    const safeCx = z.shrinking || z.timeLeft < 20 ? z.nx : z.x;
-    const safeCy = z.shrinking || z.timeLeft < 20 ? z.ny : z.y;
-    const safeR = z.shrinking || z.timeLeft < 20 ? z.nr : z.r;
+    // 1. La tempête : on vise le prochain cercle dès que le temps de trajet l'exige
+    const goal = this.zoneGoal();
+    const safeCx = goal.cx;
+    const safeCy = goal.cy;
+    const safeR = goal.r;
     const dSafe = Math.hypot(p.x - safeCx, p.y - safeCy);
     const outside = !z.contains(p.x, p.y, 25);
-    const needRun = outside || dSafe > safeR - 70;
+    // en fin de partie, on se recentre plus tôt : la zone est petite et elle frappe fort
+    const margin = z.phase >= 3 ? Math.min(140, safeR * 0.5) : 70;
+    const needRun = outside || dSafe > safeR - margin;
     // pas de panique si loin d'être touché et que la zone n'a pas commencé à bouger
     const urgent = outside || (z.shrinking && dSafe > safeR - 30);
 
@@ -396,8 +418,10 @@ export class BotBrain {
     // utilisation d'objet en cours : on reste immobile
     if (p.using && !urgent) return;
 
-    if (needRun && (urgent || dSafe > safeR + 120 || this.rng.next() < 0.5)) {
-      this.goTo(safeCx + this.jitter(safeR * 0.4), safeCy + this.jitter(safeR * 0.4), 1);
+    if (needRun) {
+      // destination tirée une fois par cercle : la retirer à chaque image faisait repartir le
+      // trajet de zéro, et un bot dans un bâtiment revenait sans fin vers l'intérieur de la porte
+      this.goTo(goal.x, goal.y, 1);
       this.followPath(dt, 1);
       return;
     }
@@ -561,7 +585,7 @@ export class BotBrain {
   // ───────────────────────── Combat ─────────────────────────
 
   private combat(dt: number, t: Player, urgent: boolean): void {
-    const { p, w } = this;
+    const { p } = this;
     const inp = p.input;
     const def = currentDef(p);
     const d = Math.hypot(t.x - p.x, t.y - p.y);
@@ -594,14 +618,15 @@ export class BotBrain {
     let mx = toX * radial + -toY * this.strafeDir * strafe;
     let my = toY * radial + toX * this.strafeDir * strafe;
 
-    // La tempête reste prioritaire si elle nous mord
+    // La tempête reste prioritaire si elle nous mord : on suit le chemin (portes comprises)
     if (urgent) {
-      const z = w.zone;
-      const zx = z.nx - p.x;
-      const zy = z.ny - p.y;
-      const zd = Math.hypot(zx, zy) || 1;
-      mx = mx * 0.3 + (zx / zd) * 0.9;
-      my = my * 0.3 + (zy / zd) * 0.9;
+      const goal = this.zoneGoal();
+      this.goTo(goal.x, goal.y, 1);
+      const dir = this.pathDir();
+      if (dir) {
+        mx = mx * 0.25 + dir.x;
+        my = my * 0.25 + dir.y;
+      }
     }
     const m = Math.hypot(mx, my);
     if (m > 1) {
@@ -675,10 +700,6 @@ export class BotBrain {
 
   // ───────────────────────── Déplacement ─────────────────────────
 
-  private jitter(a: number): number {
-    return this.rng.range(-a, a);
-  }
-
   private steerTo(x: number, y: number, speed: number): void {
     const p = this.p;
     const dx = x - p.x;
@@ -692,8 +713,70 @@ export class BotBrain {
   private goTo(x: number, y: number, _speed: number): void {
     if (this.dest && dist2(this.dest.x, this.dest.y, x, y) < 50 * 50 && this.path.length) return;
     this.dest = { x, y };
-    this.path = this.planPath(x, y);
+    this.replan();
+  }
+
+  private replan(): void {
+    const { p, w } = this;
+    const d = this.dest!;
+    this.pathFrom = w.map.buildingAt(p.x, p.y);
+    this.pathTo = w.map.buildingAt(d.x, d.y);
+    this.path = this.planPath(d.x, d.y);
     this.pathIdx = 0;
+    this.replanT = 0.4;
+  }
+
+  /**
+   * Où se mettre à l'abri : le cercle actuel tant qu'on a le temps, sinon le prochain.
+   * Le point visé est tiré une fois par cercle et gardé.
+   */
+  private zoneGoal(): { x: number; y: number; cx: number; cy: number; r: number } {
+    const { p, w } = this;
+    const z = w.zone;
+    const dNext = Math.max(0, Math.hypot(p.x - z.nx, p.y - z.ny) - z.nr * 0.6);
+    const travel = dNext / (CFG.PLAYER_SPEED * 0.8);
+    const useNext = z.shrinking || z.state === 'done' || travel * 1.6 + 10 > z.timeLeft;
+    const cx = useNext ? z.nx : z.x;
+    const cy = useNext ? z.ny : z.y;
+    const r = useNext ? z.nr : z.r;
+    const key = z.phase * 2 + (useNext ? 1 : 0);
+    if (this.zoneKey !== key || !this.zonePt) {
+      this.zoneKey = key;
+      const a = this.rng.range(0, TAU);
+      const d = Math.sqrt(this.rng.next()) * r * 0.4;
+      let gx = cx + Math.cos(a) * d;
+      let gy = cy + Math.sin(a) * d;
+      // pas au fond de l'eau si on peut l'éviter
+      if (this.w.map.isWater(gx, gy)) {
+        gx = cx;
+        gy = cy;
+      }
+      this.zonePt = { x: gx, y: gy };
+    }
+    return { x: this.zonePt.x, y: this.zonePt.y, cx, cy, r };
+  }
+
+  /** Direction (unitaire) vers le prochain point du chemin, en avançant dans le chemin. */
+  private pathDir(): { x: number; y: number } | null {
+    const p = this.p;
+    if (!this.path.length) return null;
+    // Dans un bâtiment que le chemin ne sait pas quitter (on y est revenu, ou on a déjà
+    // passé sa porte) : on recalcule, sinon on marche droit dans le mur.
+    if (this.dest && this.replanT <= 0) {
+      const here = this.w.map.buildingAt(p.x, p.y);
+      if (here && here !== this.pathTo && (here !== this.pathFrom || this.pathIdx > 1)) this.replan();
+    }
+    let wp = this.path[Math.min(this.pathIdx, this.path.length - 1)];
+    const last = this.pathIdx >= this.path.length - 1;
+    if (Math.hypot(wp.x - p.x, wp.y - p.y) < 22 && !last) {
+      this.pathIdx++;
+      wp = this.path[Math.min(this.pathIdx, this.path.length - 1)];
+    }
+    const dx = wp.x - p.x;
+    const dy = wp.y - p.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 8) return null;
+    return { x: dx / d, y: dy / d };
   }
 
   private planPath(tx: number, ty: number): Waypoint[] {
@@ -718,27 +801,17 @@ export class BotBrain {
   }
 
   private followPath(_dt: number, speed: number): void {
-    const p = this.p;
-    if (!this.path.length) return;
-    let wp = this.path[Math.min(this.pathIdx, this.path.length - 1)];
-    const last = this.pathIdx >= this.path.length - 1;
-    if (Math.hypot(wp.x - p.x, wp.y - p.y) < (last ? 28 : 22) && !last) {
-      this.pathIdx++;
-      wp = this.path[Math.min(this.pathIdx, this.path.length - 1)];
-    }
-    let dx = wp.x - p.x;
-    let dy = wp.y - p.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 8) return;
-    dx /= d;
-    dy /= d;
+    const dir = this.pathDir();
+    if (!dir) return;
+    let dx = dir.x;
+    let dy = dir.y;
     if (this.unstickT > 0) {
       const a = Math.atan2(dy, dx) + this.unstickDir * 1.2;
       dx = Math.cos(a);
       dy = Math.sin(a);
     }
-    p.input.moveX = dx * speed;
-    p.input.moveY = dy * speed;
+    this.p.input.moveX = dx * speed;
+    this.p.input.moveY = dy * speed;
   }
 
   private detectStuck(dt: number): void {

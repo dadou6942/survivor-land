@@ -51,12 +51,15 @@ self.addEventListener('fetch', (e) => {
           caches.open(CACHE).then((c) => c.put('./index.html', copy));
           return res;
         })
-        .catch(() => caches.match('./index.html')),
+        .catch(() => caches.match('./index.html', { ignoreVary: true })),
     );
     return;
   }
+  // ignoreVary : les scripts sont demandés en mode CORS (attribut crossorigin) ; si le serveur
+  // répond « Vary: Origin », la copie mise en cache à l'installation ne serait jamais retrouvée
+  // et le jeu ne démarrerait pas hors ligne après une première visite.
   e.respondWith(
-    caches.match(req).then(
+    caches.match(req, { ignoreVary: true }).then(
       (hit) =>
         hit ||
         fetch(req).then((res) => {

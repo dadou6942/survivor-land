@@ -34,6 +34,27 @@ describe('caméra', () => {
     }
   });
 
+  it('en tactile, une tablette voit au moins autant de terrain qu’un téléphone', () => {
+    const view = (w: number, h: number): [number, number] => {
+      const cam = new Camera();
+      cam.resize(w, h);
+      cam.touch = true;
+      cam.update(0);
+      return [w / cam.zoom, h / cam.zoom];
+    };
+    const phone = view(852, 393);
+    const se = view(667, 375);
+    const ipad = view(1180, 820);
+    // la tablette voyait 806 × 560 ; maintenant au moins 1100 de large, et plus de surface qu'un téléphone
+    expect(ipad[0]).toBeGreaterThanOrEqual(1099);
+    expect(ipad[1]).toBeGreaterThanOrEqual(phone[1] - 1);
+    expect(ipad[0] * ipad[1]).toBeGreaterThan(phone[0] * phone[1]);
+    // le petit iPhone voit au moins ~1100 unités de large
+    expect(se[0]).toBeGreaterThanOrEqual(1099);
+    // téléphone courant inchangé : ~560 unités de haut
+    expect(phone[1]).toBeCloseTo(560, 0);
+  });
+
   it('glisse en douceur vers un nouveau joueur observé, puis le centre', () => {
     const cam = new Camera();
     cam.follow(0, 0, 1 / 60);

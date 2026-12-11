@@ -118,7 +118,7 @@ export class EventDirector {
     const pt = this.groundPoint(z.nx, z.ny, Math.max(120, z.nr * 0.75));
     if (!pt) return;
     this.drops.push({ id: this.w.id(), x: pt.x, y: pt.y, fall: SUPPLY_FALL, crate: null });
-    this.w.emit({ type: 'banner', text: 'Ravitaillement largué ! Matériel rare à la clé' });
+    this.w.emit({ type: 'banner', text: 'Ravitaillement : matériel rare !' });
   }
 
   private launchStrike(): void {
@@ -131,7 +131,7 @@ export class EventDirector {
     const x = t.x + this.rng.range(-120, 120);
     const y = t.y + this.rng.range(-120, 120);
     this.strikes.push({ id: w.id(), x, y, r: STRIKE_RADIUS, warn: STRIKE_WARN, left: STRIKE_TIME, next: 0 });
-    w.emit({ type: 'banner', text: 'Frappe aérienne annoncée ! Quittez la zone rouge' });
+    w.emit({ type: 'banner', text: 'Frappe aérienne : sortez du rouge !' });
   }
 
   /** Frappe en cours ou annoncée qui couvre ce point. */

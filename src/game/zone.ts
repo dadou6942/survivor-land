@@ -109,7 +109,7 @@ export class Zone {
       }
       this.state = 'wait';
       this.pickNext();
-      emit({ type: 'banner', text: 'Nouvelle zone annoncée — filez vers le cercle bleu' });
+      emit({ type: 'banner', text: 'Nouvelle zone : rejoignez le cercle !' });
     }
   }
 }

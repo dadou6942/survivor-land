@@ -163,6 +163,16 @@ try {
   });
   await page.tap('.slot[data-i="1"]');
   log(await waitFor(page, () => window.__game.world.human.sel === 1, null, 2000), 'toucher un emplacement change d’arme');
+
+  // Tir rapide : un toucher bref du pouce droit tire une fois
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const z = document.querySelector('.touch-zone.right');
+    const ev = (type) => new PointerEvent(type, { pointerId: 13, pointerType: 'touch', clientX: 640, clientY: 200, bubbles: true, cancelable: true });
+    z.dispatchEvent(ev('pointerdown'));
+    setTimeout(() => z.dispatchEvent(ev('pointerup')), 60);
+  });
+  log(await waitFor(page, () => window.__game.world.human.slots[1].mag === 11, null, 2000), 'toucher bref : tir rapide');
   await page.tap('.item[data-k="bandage"]');
   log(await waitFor(page, () => window.__game.world.human.using?.kind === 'bandage', null, 2000), 'toucher un soin l’utilise');
 
@@ -229,6 +239,19 @@ try {
   log(!(await visible(page, '#rotate')), 'retour en paysage');
   await expectTouchable(page, '#h-pause [data-act=resume]', 'Reprendre après rotation');
   await ctx.close();
+
+  // ───────────── Hors ligne dès la première visite ─────────────
+  // (le serveur de prévisualisation répond « Vary: Origin » : c'est le cas qui cassait)
+  const octx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+  const opage = await octx.newPage();
+  await opage.goto(url);
+  await opage.evaluate(() => navigator.serviceWorker.ready);
+  await opage.waitForTimeout(1200);
+  await octx.setOffline(true);
+  await opage.reload().catch(() => {});
+  const offline = await opage.waitForSelector('#m-play', { timeout: 8000 }).then(() => true, () => false);
+  log(offline, 'hors ligne : le jeu redémarre après une seule visite');
+  await octx.close();
 
   // ───────────── Ordinateur ─────────────
   const dctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });

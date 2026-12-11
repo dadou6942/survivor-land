@@ -70,21 +70,22 @@ export class Menu {
           </div>
         </div>
         <div class="menu-actions">
-          <button class="btn small" id="m-options" type="button">⚙ Options</button>
-          <button class="btn small" id="m-stats" type="button">🏆 Statistiques</button>
-          <button class="btn small" id="m-full" type="button">⛶ Plein écran</button>
+          <button class="btn small" id="m-options" type="button" aria-label="Options"><span class="ic">⚙</span><span class="tx"> Options</span></button>
+          <button class="btn small" id="m-stats" type="button" aria-label="Statistiques"><span class="ic">🏆</span><span class="tx"> Statistiques</span></button>
+          <button class="btn small" id="m-full" type="button" aria-label="Plein écran"><span class="ic">⛶</span><span class="tx"> Plein écran</span></button>
         </div>
-        <details class="howto" open>
+        <details class="howto"${matchMedia('(max-height: 520px)').matches ? '' : ' open'}>
           <summary>Comment jouer</summary>
           <div class="keys">
             <div><kbd>Z</kbd><kbd>Q</kbd><kbd>S</kbd><kbd>D</kbd> Se déplacer</div>
             <div><b>Souris</b> Viser · <b>Clic</b> Tirer</div>
-            <div><kbd>E</kbd> Ramasser · <kbd>R</kbd> Recharger</div>
+            <div><kbd>E</kbd> Ramasser une arme ou un gilet · <kbd>R</kbd> Recharger</div>
+            <div>Munitions, soins et grenades se ramassent en marchant dessus</div>
             <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / molette : changer d'arme</div>
             <div><kbd>4</kbd> bandage · <kbd>5</kbd> kit · <kbd>6</kbd><kbd>7</kbd> boucliers · <kbd>8</kbd> boisson · <kbd>H</kbd> soin auto</div>
             <div><kbd>G</kbd> Grenade · <kbd>F</kbd> Fumigène · <kbd>T</kbd> Piège · <kbd>Espace</kbd> Sauter</div>
             <div><kbd>M</kbd> Carte · <kbd>Échap</kbd> Pause</div>
-            <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer · <b>E</b> ramasser · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
+            <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer, ou touchez brièvement pour tirer sur l'ennemi le plus proche · <b>E</b> ramasser une arme (le reste se ramasse en marchant dessus) · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
           </div>
         </details>
         <p class="version">Version ${__BUILD_ID__}</p>
@@ -295,7 +296,15 @@ export class Menu {
   }
 
   private drawTo(canvas: HTMLCanvasElement, t: number): void {
+    // Résolution interne calée sur la taille affichée × densité de l'écran : net sur iPhone.
+    const css = canvas.clientWidth || 260;
+    const px = Math.max(1, Math.min(780, Math.round(css * Math.min(3, window.devicePixelRatio || 1))));
+    if (canvas.width !== px) {
+      canvas.width = px;
+      canvas.height = px;
+    }
     const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(px / 260, 0, 0, px / 260, 0, 0);
     ctx.clearRect(0, 0, 260, 260);
     const g = ctx.createRadialGradient(130, 130, 10, 130, 130, 125);
     g.addColorStop(0, '#9be06f');

@@ -14,6 +14,8 @@ export const CFG = {
   MAX_SHIELD: 100,
 
   PICKUP_RANGE: 56,
+  /** Distance à laquelle munitions et consommables se ramassent seuls, en marchant dessus. */
+  AUTO_PICKUP_RANGE: 34,
 
   // Avion et parachute
   PLANE_SPEED: 330,

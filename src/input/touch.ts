@@ -11,11 +11,18 @@ export interface TouchActions {
 
 /** Inclinaison du joystick droit à partir de laquelle on tire (mode manuel). */
 export const FIRE_THRESHOLD = 0.55;
+/** Toucher bref : durée max (ms) et inclinaison max pour un « tir rapide » visé automatiquement. */
+const TAP_MS = 260;
+const TAP_MAG = 0.45;
 
 class Stick {
   x = 0;
   y = 0;
   active = false;
+  /** Touchers brefs pas encore traités. */
+  taps = 0;
+  private downAt = 0;
+  private maxMag = 0;
   private pointer = -1;
   private ox = 0;
   private oy = 0;
@@ -51,6 +58,8 @@ class Stick {
       this.ox = e.clientX - r.left;
       this.oy = e.clientY - r.top;
       this.active = true;
+      this.downAt = performance.now();
+      this.maxMag = 0;
       this.base.style.display = 'block';
       this.base.style.left = `${this.ox}px`;
       this.base.style.top = `${this.oy}px`;
@@ -60,7 +69,9 @@ class Stick {
       if (e.pointerId === this.pointer) this.move(e);
     });
     const end = (e: PointerEvent): void => {
-      if (e.pointerId === this.pointer) this.reset();
+      if (e.pointerId !== this.pointer) return;
+      if (e.type === 'pointerup' && performance.now() - this.downAt < TAP_MS && this.maxMag < TAP_MAG) this.taps++;
+      this.reset();
     };
     zone.addEventListener('pointerup', end);
     zone.addEventListener('pointercancel', end);
@@ -88,6 +99,7 @@ class Stick {
     }
     this.x = dx / this.radius;
     this.y = dy / this.radius;
+    this.maxMag = Math.max(this.maxMag, Math.hypot(this.x, this.y));
     this.base.classList.toggle('hot', Math.hypot(this.x, this.y) > this.hotAt);
     this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
@@ -186,6 +198,13 @@ export class TouchControls {
 
   get moveVec(): { x: number; y: number } {
     return { x: this.move.x, y: this.move.y };
+  }
+
+  /** Vrai une fois par toucher bref du joystick droit. */
+  consumeTap(): boolean {
+    if (this.aim.taps <= 0) return false;
+    this.aim.taps = 0;
+    return true;
   }
 
   get aimState(): { x: number; y: number; active: boolean; mag: number } {

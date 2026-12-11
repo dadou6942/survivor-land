@@ -30,7 +30,10 @@ const STEPS: Step[] = [
     timeout: 14,
   },
   {
-    text: (touch) => (touch ? 'Approchez-vous d’un objet lumineux et touchez <b>E</b> pour le ramasser' : 'Approchez-vous d’un objet lumineux et appuyez sur <kbd>E</kbd>'),
+    text: (touch) =>
+      touch
+        ? 'Près d’une arme, touchez <b>E</b> pour la prendre · munitions et soins : marchez dessus'
+        : 'Près d’une arme, appuyez sur <kbd>E</kbd> · munitions et soins : marchez dessus',
     button: 'pickup',
     done: (t, p) => t.pickups > 0 && p.slots.some((s) => s),
     timeout: 40,
@@ -40,7 +43,7 @@ const STEPS: Step[] = [
       touch
         ? auto
           ? 'Tir automatique activé : votre survivant tire seul sur l’ennemi le plus proche. Le pouce droit permet aussi de viser.'
-          : 'Pouce droit : visez. Poussez <b>jusqu’au cercle rouge</b> pour tirer.'
+          : 'Pouce droit : visez et poussez <b>jusqu’au cercle rouge</b> pour tirer · un toucher bref vise tout seul'
         : 'Visez avec la souris, <b>clic gauche</b> pour tirer, <kbd>R</kbd> pour recharger',
     ghost: 'right',
     done: (t) => t.shots > 0,

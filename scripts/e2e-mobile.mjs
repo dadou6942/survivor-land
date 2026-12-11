@@ -121,6 +121,36 @@ try {
   await page.tap('.tbtn.jump');
   log(await waitFor(page, () => window.__game.world.human.state === 'alive', null, 10000), 'atterrissage');
 
+  // Caméra : le joueur reste au centre, même en se déplaçant et en visant
+  const x0 = await page.evaluate(() => window.__game.world.human.x);
+  await page.evaluate(() => {
+    const fire = (sel, type, id, x, y) => {
+      const el = document.querySelector(sel);
+      el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true, isPrimary: id === 11 }));
+    };
+    fire('.touch-zone.left', 'pointerdown', 11, 150, 260);
+    fire('.touch-zone.left', 'pointermove', 11, 200, 260);
+    fire('.touch-zone.right', 'pointerdown', 12, 640, 200);
+    fire('.touch-zone.right', 'pointermove', 12, 640, 175);
+  });
+  await page.waitForTimeout(700);
+  const cam = await page.evaluate(() => {
+    const g = window.__game;
+    const h = g.world.human;
+    const c = g.renderer.cam;
+    // position réelle du joueur dans le dessin (matrice utilisée par le rendu)
+    const dpr = g.renderer.dpr;
+    const [a, , , d, e, f] = c.worldTransform(dpr);
+    return { x: h.x, dx: Math.abs((a * h.x + e) / dpr - c.w / 2), dy: Math.abs((d * h.y + f) / dpr - c.h / 2), aiming: g.input.touch.aimState.active };
+  });
+  log(cam.x > x0 && cam.aiming, 'joysticks : déplacement et visée actifs');
+  log(cam.dx < 1 && cam.dy < 1, `caméra centrée sur le joueur (écart ${cam.dx.toFixed(1)} × ${cam.dy.toFixed(1)} px)`);
+  await page.evaluate(() => {
+    for (const [sel, id] of [['.touch-zone.left', 11], ['.touch-zone.right', 12]]) {
+      document.querySelector(sel).dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', bubbles: true }));
+    }
+  });
+
   // Changer d'arme et utiliser un soin en touchant la barre d'objets
   await page.evaluate(() => {
     const h = window.__game.world.human;

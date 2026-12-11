@@ -19,6 +19,10 @@ export class Camera {
   userZoom = 1;
   /** Intensité des secousses (réduite par l'option « effets réduits »). */
   shakeMul = 1;
+  /** Transition vers une nouvelle cible (0 → 1), position de départ. */
+  private blendT = 1;
+  private bx = 0;
+  private by = 0;
 
   resize(w: number, h: number): void {
     this.w = w;
@@ -38,14 +42,25 @@ export class Camera {
     this.targetZoomFactor = f;
   }
 
-  snapTo(x: number, y: number): void {
-    this.x = x;
-    this.y = y;
-  }
-
-  follow(tx: number, ty: number, dt: number): void {
-    this.x = damp(this.x, tx, 9, dt);
-    this.y = damp(this.y, ty, 9, dt);
+  /**
+   * Le joueur suivi reste exactement au centre de l'écran (pas d'anticipation ni de retard).
+   * Seul un changement de cible (spectateur) déclenche une courte transition.
+   */
+  follow(tx: number, ty: number, dt: number, newTarget = false): void {
+    if (newTarget) {
+      this.blendT = 0;
+      this.bx = this.x;
+      this.by = this.y;
+    }
+    if (this.blendT < 1) {
+      this.blendT = Math.min(1, this.blendT + dt / 0.6);
+      const e = 1 - (1 - this.blendT) ** 3;
+      this.x = this.bx + (tx - this.bx) * e;
+      this.y = this.by + (ty - this.by) * e;
+      return;
+    }
+    this.x = tx;
+    this.y = ty;
   }
 
   addTrauma(a: number): void {
@@ -59,6 +74,15 @@ export class Camera {
     const s = this.trauma * this.trauma * this.shakeMul;
     this.shakeX = (Math.random() * 2 - 1) * 16 * s;
     this.shakeY = (Math.random() * 2 - 1) * 16 * s;
+  }
+
+  /**
+   * Matrice canvas (a, b, c, d, e, f) du monde vers les pixels réels du canevas :
+   * le point suivi (cam.x, cam.y) tombe au centre exact, quel que soit le zoom.
+   */
+  worldTransform(dpr: number): [number, number, number, number, number, number] {
+    const z = this.zoom * dpr;
+    return [z, 0, 0, z, (this.w / 2) * dpr - (this.x + this.shakeX) * z, (this.h / 2) * dpr - (this.y + this.shakeY) * z];
   }
 
   get left(): number { return this.x - this.w / 2 / this.zoom; }

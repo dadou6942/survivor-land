@@ -59,7 +59,7 @@ export interface Building {
 export const WALL_T = 14;
 const DOOR_W = 66;
 const TOWN_NAMES = ['Port-Sable', 'Mont-Croûton', 'Val-Tartine', 'Fort-Caillou', 'Bourg-Fromage', 'Lac-Perdu', 'Clairefontaine'];
-const ROOF_COLORS = ['#c0392b', '#d35400', '#8e44ad', '#2980b9', '#16a085', '#7f8c8d', '#b9770e', '#a04060'];
+const ROOF_COLORS = ['#c0392b', '#d35400', '#8e44ad', '#2980b9', '#16a085', '#c0873a', '#b9770e', '#a04060', '#3d8f6a'];
 
 const CELL = 160;
 

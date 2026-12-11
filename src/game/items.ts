@@ -44,41 +44,41 @@ export interface WeaponDef {
 
 export const WEAPONS: Record<WeaponKind, WeaponDef> = {
   pistol: {
-    kind: 'pistol', name: 'Pistolet', melee: false, ammo: 'light', dmg: 15, rate: 4.2, mag: 12, reload: 1.2,
+    kind: 'pistol', name: 'Pistolet', melee: false, ammo: 'light', dmg: 11, rate: 4.2, mag: 12, reload: 1.2,
     speed: 1150, range: 620, spread: 2.5, pellets: 1, auto: false, moveMul: 1, kick: 1.2, arc: 0, length: 20, color: '#8a9099', ideal: 300,
   },
   smg: {
-    kind: 'smg', name: 'Mitraillette', melee: false, ammo: 'light', dmg: 9, rate: 13, mag: 30, reload: 1.7,
+    kind: 'smg', name: 'Mitraillette', melee: false, ammo: 'light', dmg: 6.5, rate: 13, mag: 30, reload: 1.7,
     speed: 1100, range: 500, spread: 6, pellets: 1, auto: true, moveMul: 0.98, kick: 1.1, arc: 0, length: 26, color: '#5d6770', ideal: 230,
   },
   ar: {
-    kind: 'ar', name: "Fusil d'assaut", melee: false, ammo: 'medium', dmg: 18, rate: 7, mag: 30, reload: 2.1,
+    kind: 'ar', name: "Fusil d'assaut", melee: false, ammo: 'medium', dmg: 12, rate: 7, mag: 30, reload: 2.1,
     speed: 1400, range: 820, spread: 3.2, pellets: 1, auto: true, moveMul: 0.95, kick: 1.8, arc: 0, length: 34, color: '#4a5a3c', ideal: 380,
   },
   sniper: {
-    kind: 'sniper', name: 'Sniper', melee: false, ammo: 'heavy', dmg: 85, rate: 0.85, mag: 5, reload: 2.8,
+    kind: 'sniper', name: 'Sniper', melee: false, ammo: 'heavy', dmg: 70, rate: 0.85, mag: 5, reload: 2.8,
     speed: 2600, range: 1500, spread: 0.4, pellets: 1, auto: false, moveMul: 0.9, kick: 6, arc: 0, length: 44, color: '#2f3a44', ideal: 700,
   },
   shotgun: {
-    kind: 'shotgun', name: 'Fusil à pompe', melee: false, ammo: 'shell', dmg: 11, rate: 1.15, mag: 6, reload: 2.3,
+    kind: 'shotgun', name: 'Fusil à pompe', melee: false, ammo: 'shell', dmg: 8, rate: 1.15, mag: 6, reload: 2.3,
     speed: 1000, range: 340, spread: 16, pellets: 8, auto: false, moveMul: 0.95, kick: 4.5, arc: 0, length: 32, color: '#7a4b2a', ideal: 140,
   },
   bat: {
-    kind: 'bat', name: 'Batte', melee: true, ammo: null, dmg: 36, rate: 1.7, mag: 0, reload: 0,
+    kind: 'bat', name: 'Batte', melee: true, ammo: null, dmg: 30, rate: 1.7, mag: 0, reload: 0,
     speed: 0, range: 70, spread: 0, pellets: 1, auto: true, moveMul: 1.02, kick: 2.2, arc: 110, length: 34, color: '#c8964f', ideal: 48,
   },
   knife: {
-    kind: 'knife', name: 'Couteau', melee: true, ammo: null, dmg: 24, rate: 3.2, mag: 0, reload: 0,
+    kind: 'knife', name: 'Couteau', melee: true, ammo: null, dmg: 18, rate: 3.2, mag: 0, reload: 0,
     speed: 0, range: 56, spread: 0, pellets: 1, auto: true, moveMul: 1.08, kick: 1.2, arc: 90, length: 20, color: '#cfd8dc', ideal: 40,
   },
   pan: {
-    kind: 'pan', name: 'Poêle', melee: true, ammo: null, dmg: 46, rate: 1.25, mag: 0, reload: 0,
+    kind: 'pan', name: 'Poêle', melee: true, ammo: null, dmg: 38, rate: 1.25, mag: 0, reload: 0,
     speed: 0, range: 62, spread: 0, pellets: 1, auto: true, moveMul: 1, kick: 3, arc: 100, length: 30, color: '#3b3f44', ideal: 46,
   },
 };
 
 export const FISTS: WeaponDef = {
-  kind: 'knife', name: 'Poings', melee: true, ammo: null, dmg: 9, rate: 2.6, mag: 0, reload: 0,
+  kind: 'knife', name: 'Poings', melee: true, ammo: null, dmg: 5, rate: 2.4, mag: 0, reload: 0,
   speed: 0, range: 44, spread: 0, pellets: 1, auto: true, moveMul: 1.06, kick: 0.6, arc: 80, length: 0, color: '#ffd9b3', ideal: 34,
 };
 

@@ -1,0 +1,654 @@
+import { CFG } from '../game/config';
+import type { World } from '../game/world';
+import type { Building, Obstacle } from '../game/map';
+import type { GameEvent, Player } from '../game/types';
+import { WEAPONS, FISTS } from '../game/items';
+import { currentDef } from '../game/player';
+import { Camera } from './camera';
+import { Fx } from './fx';
+import { Ground, renderGround, renderMinimapBase } from './terrain';
+import {
+  drawBarrel, drawBush, drawCorpse, drawCrate, drawLoot, drawParachute, drawPlaneSprite, drawPlayer, drawRock,
+  drawRoof, drawShadow, drawTreeCanopy, drawTreeTrunk, drawWallRect,
+} from './draw';
+import { damp } from '../util/math';
+
+export interface RenderView {
+  viewer: Player;
+  /** Position du curseur en pixels écran (null sur mobile). */
+  cursor: { x: number; y: number } | null;
+  /** Décalage de caméra vers la visée, en unités monde. */
+  lookX: number;
+  lookY: number;
+  /** Le joueur spectateur n'a pas de crosshair. */
+  spectating: boolean;
+}
+
+export class Renderer {
+  readonly cam = new Camera();
+  readonly fx = new Fx();
+  readonly ground: Ground;
+  readonly minimapBase: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private dpr = 1;
+  private time = 0;
+  private roofAlpha = new Map<number, number>();
+  private hitMarker = 0;
+  private killMarker = 0;
+  private dmgFlash = 0;
+  private crossKick = 0;
+  private stormFlash = 0;
+  private lastViewer: Player | null = null;
+
+  private visWalls: Obstacle[] = [];
+  private visLow: Obstacle[] = [];
+  private visTrees: Obstacle[] = [];
+
+  constructor(private canvas: HTMLCanvasElement, private world: World) {
+    this.ctx = canvas.getContext('2d')!;
+    this.ground = renderGround(world.map);
+    this.minimapBase = renderMinimapBase(world.map, this.ground);
+  }
+
+  resize(w: number, h: number, dpr: number): void {
+    this.dpr = dpr;
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.cam.resize(w, h);
+  }
+
+  // ───────────────────────── Évènements → effets ─────────────────────────
+
+  handleEvents(events: GameEvent[], viewer: Player | null): void {
+    const fx = this.fx;
+    const cam = this.cam;
+    for (const e of events) {
+      switch (e.type) {
+        case 'shot': {
+          const def = e.p.slots[e.p.sel] ? WEAPONS[e.p.slots[e.p.sel]!.kind] : FISTS;
+          const tipX = e.x + Math.cos(e.angle) * (def.length + 14);
+          const tipY = e.y + Math.sin(e.angle) * (def.length + 14);
+          if (e.melee) {
+            fx.slash(e.x, e.y, e.angle, def.range, (def.arc * Math.PI) / 360);
+          } else {
+            fx.casing(e.x + Math.cos(e.angle) * 12, e.y + Math.sin(e.angle) * 12, e.angle);
+            fx.smoke(tipX, tipY, 1, 5);
+            if (def.kind === 'sniper') fx.ring(tipX, tipY, 6, 'rgba(255,255,255,0.6)', 0.25, 160);
+          }
+          if (e.p === viewer) {
+            cam.addTrauma(e.kick * 0.035);
+            this.crossKick = Math.min(26, this.crossKick + e.kick * 3);
+          }
+          break;
+        }
+        case 'hit': {
+          const ang = e.attacker ? Math.atan2(e.target.y - e.attacker.y, e.target.x - e.attacker.x) : Math.random() * 6;
+          if (e.shieldHit) fx.burst(e.x, e.y, 6, { kind: 'spark', color: '#8fd0ff', speed: 220, life: 0.25, size: 6, angle: ang, arc: 3 });
+          else fx.blood(e.x, e.y, ang, 7);
+          const big = e.dmg >= 40;
+          fx.text(e.x, e.y - 18, String(Math.round(e.dmg)), e.shieldHit ? '#8fd0ff' : big ? '#ffd24a' : '#ffffff', big ? 20 : 15);
+          if (e.attacker === viewer && e.target !== viewer) this.hitMarker = 0.18;
+          if (e.target === viewer) {
+            this.dmgFlash = Math.min(1, this.dmgFlash + 0.35 + e.dmg / 60);
+            cam.addTrauma(0.12 + e.dmg / 120);
+          }
+          break;
+        }
+        case 'obstacleHit': {
+          if (e.kind === 'tree') fx.leaves(e.x, e.y, 3);
+          else if (e.kind === 'crate' || e.kind === 'barrel') fx.debris(e.x, e.y, e.kind === 'crate' ? ['#c28a4a', '#8a5b2b'] : ['#c0392b', '#7a7f85'], 3, 160);
+          else fx.sparks(e.x, e.y, e.angle, '#ffe9a0', 5);
+          break;
+        }
+        case 'destroy': {
+          if (e.kind === 'tree') fx.leaves(e.x, e.y, 22);
+          else if (e.kind === 'crate') fx.debris(e.x, e.y, ['#c28a4a', '#8a5b2b', '#d8a768'], 16, 260);
+          else fx.debris(e.x, e.y, ['#c0392b', '#2e7dbf', '#7a7f85'], 14, 240);
+          if (viewer && Math.hypot(e.x - viewer.x, e.y - viewer.y) < 500) cam.addTrauma(0.06);
+          break;
+        }
+        case 'explosion': {
+          fx.explosion(e.x, e.y, e.radius);
+          if (viewer) {
+            const d = Math.hypot(e.x - viewer.x, e.y - viewer.y);
+            if (d < 1000) cam.addTrauma(0.75 * (1 - d / 1000));
+          }
+          break;
+        }
+        case 'kill': {
+          if (e.killer && e.killer === viewer) this.killMarker = 0.5;
+          break;
+        }
+        case 'land': {
+          fx.ring(e.p.x, e.p.y, 8, 'rgba(255,255,255,0.7)', 0.45, 220);
+          fx.burst(e.p.x, e.p.y, 10, { kind: 'smoke', color: 'rgba(235,225,200,0.6)', speed: 120, life: 0.7, size: 8, drag: 3, grow: 30 });
+          if (e.p === viewer) cam.addTrauma(0.2);
+          break;
+        }
+        case 'trapTriggered': {
+          fx.sparks(e.x, e.y, 0, '#ffd27a', 10);
+          fx.ring(e.x, e.y, 10, 'rgba(255,210,120,0.8)', 0.35, 200);
+          if (e.victim === viewer) cam.addTrauma(0.3);
+          break;
+        }
+        case 'heal': {
+          fx.burst(e.p.x, e.p.y, 8, { kind: 'blob', color: ['#7dffa8', '#c6ffd9'], speed: 90, life: 0.7, size: 3.5, drag: 2 });
+          fx.ring(e.p.x, e.p.y, 12, 'rgba(120,255,170,0.7)', 0.5, 120);
+          break;
+        }
+        case 'zoneTick': {
+          if (e.p === viewer) {
+            this.stormFlash = 1;
+            cam.addTrauma(0.08);
+          }
+          fx.text(e.p.x, e.p.y - 18, String(Math.round(e.dmg)), '#d58cff', 14);
+          break;
+        }
+        case 'death': {
+          fx.blood(e.p.x, e.p.y, Math.random() * 6.28, 16);
+          fx.ring(e.p.x, e.p.y, 10, 'rgba(255,255,255,0.5)', 0.5, 160);
+          if (viewer && Math.hypot(e.p.x - viewer.x, e.p.y - viewer.y) < 600) cam.addTrauma(0.1);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  // ───────────────────────── Rendu ─────────────────────────
+
+  render(dt: number, view: RenderView): void {
+    const { ctx, cam, world } = this;
+    const v = view.viewer;
+    this.time += dt;
+    this.lastViewer = v;
+
+    // Caméra
+    if (v.state === 'plane') cam.setZoomFactor(0.62);
+    else if (v.state === 'falling') cam.setZoomFactor(0.82);
+    else cam.setZoomFactor(1);
+    cam.update(dt);
+    const tx = v.x + view.lookX;
+    const ty = v.y + view.lookY;
+    if (cam.x === 0 && cam.y === 0) cam.snapTo(tx, ty);
+    cam.follow(tx, ty, dt);
+
+    this.fx.update(dt);
+    this.hitMarker = Math.max(0, this.hitMarker - dt);
+    this.killMarker = Math.max(0, this.killMarker - dt);
+    this.dmgFlash = Math.max(0, this.dmgFlash - dt * 1.6);
+    this.stormFlash = Math.max(0, this.stormFlash - dt * 2);
+    this.crossKick = damp(this.crossKick, 0, 9, dt);
+
+    const z = cam.zoom * this.dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#236fa6';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(z, 0, 0, z, (cam.w / 2 - cam.x - cam.shakeX) * z, (cam.h / 2 - cam.y - cam.shakeY) * z);
+
+    const L = cam.left - 60;
+    const R = cam.right + 60;
+    const T = cam.top - 60;
+    const B = cam.bottom + 60;
+    const inView = (x: number, y: number, pad = 0): boolean => x > L - pad && x < R + pad && y > T - pad && y < B + pad;
+
+    // Sol
+    ctx.drawImage(this.ground.canvas, 0, 0, world.map.size, world.map.size);
+    this.drawWater(ctx, inView);
+
+    // Collecte des obstacles visibles
+    this.visWalls.length = 0;
+    this.visLow.length = 0;
+    this.visTrees.length = 0;
+    world.map.queryObstacles(L - 40, T - 40, R + 40, B + 40, (o) => {
+      if (o.kind === 'wall') this.visWalls.push(o);
+      else if (o.kind === 'tree') this.visTrees.push(o);
+      else this.visLow.push(o);
+    });
+
+    // Butin
+    const near = world.nearestLoot(v.x, v.y, CFG.PICKUP_RANGE);
+    for (const l of world.loot) {
+      if (inView(l.x, l.y, 30)) drawLoot(ctx, l.item, l.x, l.y, this.time, l === near && v.state === 'alive');
+    }
+
+    // Pièges
+    for (const t of world.traps) {
+      if (!inView(t.x, t.y)) continue;
+      const mine = t.owner === v;
+      const close = Math.hypot(t.x - v.x, t.y - v.y) < 220;
+      if (!mine && !close) continue;
+      this.drawTrap(ctx, t.x, t.y, t.arm > 0, mine ? 1 : 0.4);
+    }
+
+    // Murs, rochers, caisses
+    const wallColor = '#5b4636';
+    for (const o of this.visWalls) drawWallRect(ctx, o, wallColor);
+    for (const o of this.visLow) {
+      if (o.kind === 'rock') drawRock(ctx, o);
+      else if (o.kind === 'crate') drawCrate(ctx, o, world.time);
+      else drawBarrel(ctx, o, world.time);
+    }
+    for (const o of this.visTrees) drawTreeTrunk(ctx, o);
+
+    // Cadavres
+    for (const p of world.players) {
+      if (p.state !== 'dead' || !inView(p.x, p.y)) continue;
+      const age = world.time - p.diedAt;
+      if (age < 6) drawCorpse(ctx, p, Math.max(0, 1 - age / 6) * 0.9);
+    }
+
+    // Joueurs (triés par y pour un recouvrement naturel)
+    const drawn = world.players.filter((p) => p.state !== 'dead' && inView(p.x, p.y, 40));
+    drawn.sort((a, b) => a.y - b.y);
+    for (const p of drawn) this.footsteps(p);
+    for (const p of drawn) this.drawOnePlayer(ctx, p, v);
+
+    // Grenades
+    for (const g of world.grenades) {
+      if (!inView(g.x, g.y)) continue;
+      const f = Math.min(1, g.flight / g.flightDur);
+      const h = Math.sin(f * Math.PI) * 46;
+      drawShadow(ctx, g.x, g.y + 3, 6, 4, 0.3);
+      ctx.fillStyle = '#6b7d3a';
+      ctx.strokeStyle = 'rgba(20,20,28,0.8)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(g.x, g.y - h, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (f >= 1) {
+        const blink = Math.sin(g.fuse * (14 + (2.2 - g.fuse) * 8)) > 0;
+        ctx.fillStyle = blink ? '#ff4d3d' : '#3c4a1e';
+        ctx.beginPath();
+        ctx.arc(g.x, g.y - 1, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (g.fuse < 0.9) {
+          ctx.strokeStyle = 'rgba(255,90,60,0.5)';
+          ctx.setLineDash([6, 6]);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(g.x, g.y, CFG.GRENADE_RADIUS, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
+
+    // Balles
+    ctx.lineCap = 'round';
+    for (const b of world.bullets) {
+      if (!inView(b.x, b.y)) continue;
+      const speed = Math.hypot(b.vx, b.vy) || 1;
+      const len = Math.min(52, speed * 0.036);
+      const tx2 = b.x - (b.vx / speed) * len;
+      const ty2 = b.y - (b.vy / speed) * len;
+      ctx.strokeStyle = 'rgba(255,200,90,0.28)';
+      ctx.lineWidth = b.width * 2.6;
+      ctx.beginPath();
+      ctx.moveTo(tx2, ty2);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = b.width;
+      ctx.beginPath();
+      ctx.moveTo(tx2, ty2);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Cimes des arbres, buissons
+    for (const o of this.visTrees) {
+      const under = Math.hypot(o.x - v.x, o.y - v.y) < 44 && v.state === 'alive';
+      drawTreeCanopy(ctx, o, world.time, under ? 0.55 : 1);
+    }
+    for (const b of world.map.bushes) {
+      if (!inView(b.x, b.y, b.r)) continue;
+      const inside = Math.hypot(b.x - v.x, b.y - v.y) < b.r * 0.9 && v.state === 'alive';
+      drawBush(ctx, b.x, b.y, b.r, inside ? 0.62 : 1);
+    }
+
+    // Toits
+    for (const b of world.map.buildings) {
+      if (!inView(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h))) continue;
+      const inside = v.state === 'alive' && this.insideBuilding(b, v);
+      const cur = this.roofAlpha.get(b.id) ?? 1;
+      const next = damp(cur, inside ? 0 : 1, 12, dt);
+      this.roofAlpha.set(b.id, next);
+      drawRoof(ctx, b, next);
+    }
+
+    this.drawPlane(ctx);
+    this.drawFx(ctx, inView);
+    this.drawZone(ctx, L, T, R, B);
+
+    // Espace écran
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawScreenEffects(ctx, view);
+  }
+
+  private stepCount = new Map<number, number>();
+
+  /** Petits nuages de poussière (ou éclaboussures dans l'eau) à chaque foulée. */
+  private footsteps(p: Player): void {
+    if (p.state !== 'alive') return;
+    const speed = Math.hypot(p.vx, p.vy);
+    if (speed < 80) return;
+    const n = Math.floor(p.stepPhase * 0.62);
+    if (this.stepCount.get(p.id) === n) return;
+    this.stepCount.set(p.id, n);
+    const bx = p.x - (p.vx / speed) * 12;
+    const by = p.y - (p.vy / speed) * 12;
+    if (p.inWater) this.fx.ring(bx, by, 4, 'rgba(255,255,255,0.7)', 0.35, 70);
+    else this.fx.burst(bx, by, 1, { kind: 'smoke', color: 'rgba(225,215,180,0.55)', speed: 14, life: 0.45, size: 3.2, drag: 2, grow: 12 });
+  }
+
+  private insideBuilding(b: Building, p: Player): boolean {
+    return p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h;
+  }
+
+  private drawOnePlayer(ctx: CanvasRenderingContext2D, p: Player, viewer: Player): void {
+    const isViewer = p === viewer;
+    if (p.state === 'falling') {
+      drawPlayer(ctx, p, { alpha: 1, time: this.time, local: isViewer, showLabel: true });
+      drawParachute(ctx, p, this.time);
+      return;
+    }
+    if (p.state === 'plane') return;
+    let alpha = 1;
+    if (!isViewer && p.inBush) {
+      const d = Math.hypot(p.x - viewer.x, p.y - viewer.y);
+      const shotRecently = this.world.time - p.lastShotAt < 1.2;
+      if (d > 150 && !shotRecently) return;
+      alpha = 0.7;
+    } else if (isViewer && p.inBush) alpha = 0.75;
+    if (p.inWater) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 2;
+      const k = (this.time * 1.4) % 1;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 6, 18 + k * 10, 12 + k * 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    drawPlayer(ctx, p, { alpha, time: this.time, local: isViewer, showLabel: true });
+  }
+
+  private drawTrap(ctx: CanvasRenderingContext2D, x: number, y: number, arming: boolean, alpha: number): void {
+    ctx.save();
+    ctx.globalAlpha = alpha * (arming ? 0.7 : 1);
+    ctx.translate(x, y);
+    ctx.fillStyle = '#5b5f66';
+    ctx.strokeStyle = 'rgba(20,20,28,0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = arming ? '#d9d9d9' : '#f2c14e';
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const r = i % 2 === 0 ? 14 : 8;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawWater(ctx: CanvasRenderingContext2D, inView: (x: number, y: number, pad?: number) => boolean): void {
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    this.world.map.lakes.forEach((l, i) => {
+      if (!inView(l.x, l.y, l.r)) return;
+      for (let k = 0; k < 3; k++) {
+        const a0 = this.time * 0.35 + i * 1.7 + k * 2.1;
+        ctx.beginPath();
+        ctx.arc(l.x, l.y, l.r * (0.38 + k * 0.22) + Math.sin(this.time + k + i) * 4, a0, a0 + 0.9);
+        ctx.stroke();
+      }
+    });
+  }
+
+  private drawFx(ctx: CanvasRenderingContext2D, inView: (x: number, y: number, pad?: number) => boolean): void {
+    for (const p of this.fx.list) {
+      if (!inView(p.x, p.y, 60)) continue;
+      const k = Math.max(0, p.life / p.max);
+      switch (p.kind) {
+        case 'spark': {
+          ctx.strokeStyle = p.color;
+          ctx.globalAlpha = k;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035);
+          ctx.stroke();
+          break;
+        }
+        case 'blob':
+          ctx.globalAlpha = Math.min(1, k * 1.6);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * (0.4 + k * 0.6), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        case 'smoke':
+          ctx.globalAlpha = k * 0.8;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(0.5, p.size), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        case 'debris':
+        case 'leaf': {
+          ctx.globalAlpha = Math.min(1, k * 2);
+          ctx.fillStyle = p.color;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          if (p.kind === 'leaf') {
+            ctx.beginPath();
+            ctx.ellipse(0, 0, p.size, p.size * 0.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+          ctx.restore();
+          break;
+        }
+        case 'slash': {
+          const half = p.arc ?? 0.8;
+          ctx.globalAlpha = k * 0.8;
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+          ctx.lineWidth = 7 * k + 1.5;
+          ctx.lineCap = 'round';
+          const sweep = 1 - k;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 0.8, p.rot - half + sweep * half * 0.8, p.rot + half * (0.4 + sweep * 0.6));
+          ctx.stroke();
+          break;
+        }
+        case 'casing':
+          ctx.globalAlpha = Math.min(1, k * 2);
+          ctx.fillStyle = p.color;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillRect(-p.size, -p.size / 2, p.size * 2, p.size);
+          ctx.restore();
+          break;
+        case 'ring':
+          ctx.globalAlpha = k;
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 3 + 4 * k;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(1, p.size), 0, Math.PI * 2);
+          ctx.stroke();
+          break;
+        case 'flash':
+          ctx.globalAlpha = k * 0.85;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(1, p.size), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        case 'text':
+          ctx.globalAlpha = Math.min(1, k * 2);
+          ctx.font = `800 ${p.size}px system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+          ctx.fillStyle = p.color;
+          ctx.strokeText(p.text ?? '', p.x, p.y);
+          ctx.fillText(p.text ?? '', p.x, p.y);
+          break;
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Tempête : voile violet hors du cercle sûr, bord animé et prochain cercle annoncé. */
+  private drawZone(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
+    const z = this.world.zone;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(l - 100, t - 100, r - l + 200, b - t + 200);
+    ctx.arc(z.x, z.y, Math.max(0.01, z.r), 0, Math.PI * 2, true);
+    ctx.fillStyle = 'rgba(122,32,176,0.36)';
+    ctx.fill('evenodd');
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = 'rgba(205,120,255,0.85)';
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, Math.max(0.01, z.r), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.setLineDash([26, 18]);
+    ctx.lineDashOffset = -this.time * 30;
+    ctx.stroke();
+    if (z.state !== 'done' && z.nr < z.r - 2) {
+      ctx.setLineDash([14, 12]);
+      ctx.lineDashOffset = -this.time * 20;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = z.shrinking ? 'rgba(255,110,110,0.9)' : 'rgba(255,255,255,0.8)';
+      ctx.beginPath();
+      ctx.arc(z.nx, z.ny, z.nr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawPlane(ctx: CanvasRenderingContext2D): void {
+    const pl = this.world.plane;
+    if (!pl.active) return;
+    drawShadow(ctx, pl.x + 70, pl.y + 90, 90, 22, 0.16);
+    drawPlaneSprite(ctx, pl.x, pl.y, pl.angle, this.time);
+  }
+
+  private drawScreenEffects(ctx: CanvasRenderingContext2D, view: RenderView): void {
+    const { cam } = this;
+    const v = view.viewer;
+    const w = cam.w;
+    const h = cam.h;
+
+    // Vignette de dégâts / vie faible
+    const low = v.state === 'alive' && v.hp < 30 ? (0.25 + 0.15 * Math.sin(this.time * 6)) * (1 - v.hp / 30) : 0;
+    const a = Math.min(0.75, this.dmgFlash * 0.6 + low);
+    if (a > 0.01) {
+      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
+      g.addColorStop(0, 'rgba(220,20,40,0)');
+      g.addColorStop(1, `rgba(220,20,40,${a})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (this.stormFlash > 0.01) {
+      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
+      g.addColorStop(0, 'rgba(170,60,230,0)');
+      g.addColorStop(1, `rgba(170,60,230,${this.stormFlash * 0.45})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    if (view.cursor && !view.spectating && v.state === 'alive') this.drawCrosshair(ctx, view.cursor.x, view.cursor.y, v);
+  }
+
+  private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number, v: Player): void {
+    const def = currentDef(v);
+    const wx = this.cam.screenToWorldX(x);
+    const wy = this.cam.screenToWorldY(y);
+    let enemy = false;
+    for (const p of this.world.players) {
+      if (p === v || p.state !== 'alive') continue;
+      if (Math.hypot(p.x - wx, p.y - wy) < p.radius + 6) {
+        enemy = true;
+        break;
+      }
+    }
+    const col = enemy ? '#ff5d5d' : '#ffffff';
+    const gap = 7 + def.spread * 0.9 + this.crossKick;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    for (const pass of [0, 1]) {
+      ctx.strokeStyle = pass === 0 ? 'rgba(0,0,0,0.55)' : col;
+      ctx.lineWidth = pass === 0 ? 4.4 : 2.2;
+      if (def.melee) {
+        ctx.beginPath();
+        ctx.arc(0, 0, 11, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * gap, Math.sin(a) * gap);
+          ctx.lineTo(Math.cos(a) * (gap + 8), Math.sin(a) * (gap + 8));
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rechargement / utilisation autour du viseur
+    let prog = -1;
+    const item = v.slots[v.sel];
+    if (v.reloadT > 0 && item) prog = 1 - v.reloadT / WEAPONS[item.kind].reload;
+    else if (v.using) prog = v.using.t / v.using.dur;
+    if (prog >= 0) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, gap + 16, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Marqueur de touche
+    if (this.hitMarker > 0 || this.killMarker > 0) {
+      const k = Math.max(this.hitMarker / 0.18, this.killMarker / 0.5);
+      const s = 7 + (1 - k) * 5 + (this.killMarker > 0 ? 4 : 0);
+      ctx.strokeStyle = this.killMarker > 0 ? '#ff4d4d' : '#ffffff';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = Math.min(1, k * 1.5);
+      for (let i = 0; i < 4; i++) {
+        const a = Math.PI / 4 + (i * Math.PI) / 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * s, Math.sin(a) * s);
+        ctx.lineTo(Math.cos(a) * (s + 8), Math.sin(a) * (s + 8));
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Dernier joueur affiché (utile à l'interface). */
+  get viewer(): Player | null {
+    return this.lastViewer;
+  }
+}

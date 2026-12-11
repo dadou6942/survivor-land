@@ -137,7 +137,7 @@ export class Game {
     this.cleanup.push(() => canvas.removeEventListener('mousedown', onSpectateClick));
     canvas.style.cursor = 'none';
 
-    if (!this.tutorial) this.hud.banner(this.input.isTouch ? 'Touchez SAUTER au-dessus de votre destination' : 'Choisissez où sauter — Espace', 5);
+    if (!this.tutorial) this.hud.banner(this.input.isTouch ? 'Touchez SAUTER au-dessus de votre cible' : 'Choisissez où sauter — Espace', 5);
     this.requestWakeLock();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -359,8 +359,8 @@ export class Game {
       }
       if (e.type === 'kill' && e.killer === human) this.hud.banner(`Vous avez éliminé ${e.victim.name}`, 1.8);
       if (tuto) continue;
-      if (e.type === 'jump' && e.p === human) this.hud.banner(touch ? 'Dirigez votre parachute avec le pouce gauche' : 'Planez vers votre destination — ZQSD pour diriger', 3);
-      if (e.type === 'land' && e.p === human) this.hud.banner(touch ? 'Fouillez les bâtiments (bouton E pour ramasser)' : 'Fouillez les bâtiments (E pour ramasser)', 3.5);
+      if (e.type === 'jump' && e.p === human) this.hud.banner(touch ? 'Pouce gauche : dirigez le parachute' : 'Planez vers votre cible — ZQSD pour diriger', 3);
+      if (e.type === 'land' && e.p === human) this.hud.banner('Fouillez ! E pour prendre une arme', 3.5);
     }
   }
 

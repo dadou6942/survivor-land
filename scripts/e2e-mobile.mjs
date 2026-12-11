@@ -230,6 +230,19 @@ try {
   await expectTouchable(page, '#h-pause [data-act=resume]', 'Reprendre après rotation');
   await ctx.close();
 
+  // ───────────── Hors ligne dès la première visite ─────────────
+  // (le serveur de prévisualisation répond « Vary: Origin » : c'est le cas qui cassait)
+  const octx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+  const opage = await octx.newPage();
+  await opage.goto(url);
+  await opage.evaluate(() => navigator.serviceWorker.ready);
+  await opage.waitForTimeout(1200);
+  await octx.setOffline(true);
+  await opage.reload().catch(() => {});
+  const offline = await opage.waitForSelector('#m-play', { timeout: 8000 }).then(() => true, () => false);
+  log(offline, 'hors ligne : le jeu redémarre après une seule visite');
+  await octx.close();
+
   // ───────────── Ordinateur ─────────────
   const dctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const dpage = await dctx.newPage();

@@ -40,6 +40,27 @@ describe('simulation complète (30 bots)', () => {
   }
 });
 
+describe('fins de partie', () => {
+  it('la tempête ne décide pas des parties : les bots rentrent dans la zone', () => {
+    let deaths = 0;
+    let storm = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const w = new World({ seed, withHuman: false });
+      for (let t = 0; !w.over && t < 900; t += 1 / 30) {
+        w.update(1 / 30);
+        for (const e of w.events) {
+          if (e.type !== 'kill') continue;
+          deaths++;
+          if (e.weapon === 'Tempête') storm++;
+        }
+        w.events.length = 0;
+      }
+    }
+    // avant correction : 28 % des morts, des bots bloqués dans les portes pendant une minute
+    expect(storm / deaths).toBeLessThan(0.1);
+  });
+});
+
 describe('table de butin', () => {
   it('les grandes bâtisses donnent de meilleures raretés que l\'extérieur', () => {
     const avg = (tier: number): number => {

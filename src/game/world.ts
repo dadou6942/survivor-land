@@ -176,7 +176,7 @@ export class World {
     this.updatePlane(dt);
     // Fin de partie : la tempête accélère quand il ne reste qu'une poignée de survivants
     const alive = this.aliveCount();
-    const zoneSpeed = this.plane.active ? 1 : alive <= 3 ? 1.6 : alive <= 6 ? 1.25 : 1;
+    const zoneSpeed = this.plane.active ? 1 : alive <= 3 ? 1.25 : alive <= 6 ? 1.1 : 1;
     this.zone.update(dt * zoneSpeed, (e) => this.emit(e));
     this.director.update(dt);
     for (const b of this.brains) b.update(dt);
@@ -329,7 +329,7 @@ export class World {
       this.tryPickup(p);
       inp.pickup = false;
     }
-    this.autoPickupAmmo(p);
+    this.autoPickup(p);
 
     if (inp.use) {
       this.useItem(p, inp.use);
@@ -466,20 +466,34 @@ export class World {
     return msg;
   }
 
-  private autoPickupAmmo(p: Player): void {
+  /**
+   * Ramassage en marchant dessus : munitions, soins, boucliers et objets à lancer, tant qu'il reste de la place.
+   * Les armes et les gilets demandent toujours E (ils remplacent quelque chose).
+   */
+  private autoPickup(p: Player): void {
     for (let i = this.loot.length - 1; i >= 0; i--) {
       const l = this.loot[i];
-      if (l.item.type !== 'ammo') continue;
+      const it = l.item;
+      if (it.type !== 'ammo' && it.type !== 'consumable') continue;
       const dx = l.x - p.x;
       const dy = l.y - p.y;
-      if (dx * dx + dy * dy > 30 * 30) continue;
-      const it = l.item;
-      const take = Math.min(AMMO_INFO[it.ammo].max - p.ammo[it.ammo], it.amount);
-      if (take <= 0) continue;
-      p.ammo[it.ammo] += take;
-      it.amount -= take;
-      if (it.amount <= 0) this.loot.splice(i, 1);
-      this.emit({ type: 'pickup', p, text: `${AMMO_INFO[it.ammo].name} +${take}` });
+      if (dx * dx + dy * dy > CFG.AUTO_PICKUP_RANGE * CFG.AUTO_PICKUP_RANGE) continue;
+      if (it.type === 'ammo') {
+        const take = Math.min(AMMO_INFO[it.ammo].max - p.ammo[it.ammo], it.amount);
+        if (take <= 0) continue;
+        p.ammo[it.ammo] += take;
+        it.amount -= take;
+        if (it.amount <= 0) this.loot.splice(i, 1);
+        this.emit({ type: 'pickup', p, text: `${AMMO_INFO[it.ammo].name} +${take}` });
+      } else {
+        const def = CONSUMABLES[it.kind];
+        const take = Math.min(def.max - p.items[it.kind], it.count);
+        if (take <= 0) continue;
+        p.items[it.kind] += take;
+        it.count -= take;
+        if (it.count <= 0) this.loot.splice(i, 1);
+        this.emit({ type: 'pickup', p, text: `${def.name} +${take}` });
+      }
     }
   }
 

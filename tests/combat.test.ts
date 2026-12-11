@@ -244,6 +244,33 @@ describe('soins et ramassage', () => {
     expect(a.ammo.light).toBe(180);
     expect(w.loot.length).toBe(1);
   });
+
+  it('soins, boucliers et grenades se ramassent en marchant dessus ; armes et gilets demandent E', () => {
+    const { w, a } = duel();
+    a.items.bandage = 9;
+    w.addLoot(a.x + 10, a.y, { type: 'consumable', kind: 'bandage', count: 3 });
+    w.addLoot(a.x, a.y + 10, { type: 'consumable', kind: 'shieldS', count: 2 });
+    w.addLoot(a.x - 10, a.y, { type: 'consumable', kind: 'grenade', count: 1 });
+    w.addLoot(a.x, a.y - 10, { type: 'weapon', weapon: { kind: 'ar', rarity: 2, mag: 30 } });
+    w.addLoot(a.x + 5, a.y + 5, { type: 'armor', level: 2 });
+    run(w, 0.05);
+    // plafonné : un seul bandage pris, le reste attend au sol
+    expect(a.items.bandage).toBe(10);
+    expect(a.items.shieldS).toBe(2);
+    expect(a.items.grenade).toBe(1);
+    expect(a.slots[0]).toBeNull();
+    expect(a.armor).toBe(0);
+    const left = w.loot.map((l) => l.item.type).sort();
+    expect(left).toEqual(['armor', 'consumable', 'weapon']);
+  });
+
+  it('un objet un peu plus loin reste au sol tant qu’on ne marche pas dessus', () => {
+    const { w, a } = duel();
+    w.addLoot(a.x + 50, a.y, { type: 'consumable', kind: 'medkit', count: 1 });
+    run(w, 0.05);
+    expect(a.items.medkit).toBe(0);
+    expect(w.loot.length).toBe(1);
+  });
 });
 
 describe('avion et parachute', () => {

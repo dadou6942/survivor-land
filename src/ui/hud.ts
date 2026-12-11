@@ -67,6 +67,8 @@ export class Hud {
   private feedItems: { el: HTMLElement; t: number }[] = [];
   private promptSig = '';
   private bannerT = 0;
+  /** Bannières en attente : une seule s'affiche à la fois, sur une ligne. */
+  private bannerQ: { text: string; t: number }[] = [];
   private time = 0;
   private minimapT = 0;
   private touch = false;
@@ -213,7 +215,11 @@ export class Hud {
     }
     if (this.bannerT > 0) {
       this.bannerT -= dt;
-      if (this.bannerT <= 0) this.el['h-banner'].style.opacity = '0';
+      if (this.bannerT <= 0) {
+        const next = this.bannerQ.shift();
+        if (next) this.showBanner(next.text, next.t);
+        else this.el['h-banner'].style.opacity = '0';
+      }
     }
 
     // Cartes : la mini-carte est redessinée ~12 fois par seconde
@@ -280,8 +286,13 @@ export class Hud {
     } else if (p.state === 'alive' && !st.spectating) {
       const pile = world.nearestLoot(p.x, p.y, CFG.PICKUP_RANGE);
       if (pile && pile.item.type !== 'ammo') {
-        const extra = pile.item.type === 'weapon' && p.slots.every((s) => s) ? ` <small>(remplace ${WEAPONS[p.slots[p.sel]!.kind].name})</small>` : '';
-        html = `${key}Ramasser <b style="color:${lootColor(pile.item)}">${esc(lootName(pile.item))}</b>${extra}`;
+        // Court : la rareté et le nom ; ce qui sera remplacé passe en petit dessous
+        let extra = '';
+        if (pile.item.type === 'weapon' && p.slots.every((s) => s)) extra = `<small class="sub">remplace ${esc(WEAPONS[p.slots[p.sel]!.kind].name)}</small>`;
+        else if (pile.item.type === 'consumable' && p.items[pile.item.kind] >= CONSUMABLES[pile.item.kind].max) extra = '<small class="sub">stock plein</small>';
+        else if (pile.item.type === 'armor' && pile.item.level <= p.armor) extra = '<small class="sub">vous portez déjà mieux</small>';
+        const verb = st.touch ? '' : 'Ramasser ';
+        html = `${key}${verb}<b style="color:${lootColor(pile.item)}">${esc(lootName(pile.item))}</b>${extra}`;
       }
     }
     if (html !== this.promptSig) {
@@ -317,7 +328,21 @@ export class Hud {
     while (this.feedItems.length > max) this.feedItems.shift()!.el.remove();
   }
 
+  /** Affiche un message au centre ; s'il y en a déjà un, il attend son tour (au plus 3 en attente). */
   banner(text: string, seconds = 3.2): void {
+    if (this.bannerT <= 0) {
+      this.showBanner(text, seconds);
+      return;
+    }
+    if (this.el['h-banner'].textContent === text || this.bannerQ.some((b) => b.text === text)) return;
+    this.bannerQ.push({ text, t: seconds });
+    if (this.bannerQ.length > 3) this.bannerQ.shift();
+    // le message en cours écourte sa fin pour laisser passer la suite
+    this.bannerT = Math.min(this.bannerT, 1.4);
+    for (const b of this.bannerQ) b.t = Math.min(b.t, 2.6);
+  }
+
+  private showBanner(text: string, seconds: number): void {
     const b = this.el['h-banner'];
     b.textContent = text;
     b.style.opacity = '1';

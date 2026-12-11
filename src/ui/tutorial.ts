@@ -30,7 +30,10 @@ const STEPS: Step[] = [
     timeout: 14,
   },
   {
-    text: (touch) => (touch ? 'Approchez-vous d’un objet lumineux et touchez <b>E</b> pour le ramasser' : 'Approchez-vous d’un objet lumineux et appuyez sur <kbd>E</kbd>'),
+    text: (touch) =>
+      touch
+        ? 'Près d’une arme, touchez <b>E</b> pour la prendre · munitions et soins : marchez dessus'
+        : 'Près d’une arme, appuyez sur <kbd>E</kbd> · munitions et soins : marchez dessus',
     button: 'pickup',
     done: (t, p) => t.pickups > 0 && p.slots.some((s) => s),
     timeout: 40,

@@ -37,12 +37,15 @@ export class Renderer {
   private oceanGrad: CanvasGradient | null = null;
   private time = 0;
   private roofAlpha = new Map<number, number>();
+  private canopyAlpha = new Map<number, number>();
   private hitMarker = 0;
   private killMarker = 0;
   private dmgFlash = 0;
   private crossKick = 0;
   private stormFlash = 0;
   private lastViewer: Player | null = null;
+  /** Directions d'où viennent les tirs reçus (arcs rouges autour du joueur observé). */
+  private dmgDirs: { p: Player; x: number; y: number; t: number; k: number }[] = [];
 
   /** Niveau de détail du rendu. */
   quality: QualityLevel = 2;
@@ -117,6 +120,7 @@ export class Renderer {
           if (e.target === viewer) {
             this.dmgFlash = Math.min(1, this.dmgFlash + 0.35 + e.dmg / 60);
             cam.addTrauma(0.12 + e.dmg / 120);
+            if (e.attacker && e.attacker !== viewer) this.addDamageDir(e.attacker, e.dmg);
           }
           break;
         }
@@ -197,6 +201,7 @@ export class Renderer {
     // changement de joueur observé (spectateur) : transition de caméra
     const switched = this.lastViewer !== null && this.lastViewer !== v;
     this.lastViewer = v;
+    if (switched) this.dmgDirs.length = 0;
 
     // Caméra
     if (v.state === 'plane') cam.setZoomFactor(0.62);
@@ -211,6 +216,15 @@ export class Renderer {
     this.dmgFlash = Math.max(0, this.dmgFlash - dt * 1.6);
     this.stormFlash = Math.max(0, this.stormFlash - dt * 2);
     this.crossKick = damp(this.crossKick, 0, 9, dt);
+    for (const d of this.dmgDirs) {
+      d.t -= dt;
+      // l'arc suit le tireur tant qu'il est en vie
+      if (d.p.state === 'alive') {
+        d.x = d.p.x;
+        d.y = d.p.y;
+      }
+    }
+    if (this.dmgDirs.length && this.dmgDirs[0].t <= 0) this.dmgDirs = this.dmgDirs.filter((d) => d.t > 0);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#236fa6';
@@ -350,9 +364,27 @@ export class Renderer {
     }
 
     // Cimes des arbres, buissons
+    // Le feuillage devient presque transparent dès qu'il recouvre le joueur, même en bordure
+    let covered = false;
     for (const o of this.visTrees) {
-      const under = Math.hypot(o.x - v.x, o.y - v.y) < 44 && v.state === 'alive';
-      drawTreeCanopy(ctx, o, world.time, under ? 0.55 : 1);
+      const under = v.state === 'alive' && Math.hypot(o.x - v.x, o.y - 4 - v.y) < 40 + v.radius;
+      if (under) covered = true;
+      const cur = this.canopyAlpha.get(o.id) ?? 1;
+      const next = damp(cur, under ? 0.25 : 1, 14, dt);
+      if (next > 0.995) this.canopyAlpha.delete(o.id);
+      else this.canopyAlpha.set(o.id, next);
+      drawTreeCanopy(ctx, o, world.time, next);
+    }
+    if (covered) {
+      // contour clair : on se repère même sous les branches
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(v.x, v.y, v.radius + 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
     for (const b of world.map.bushes) {
       if (!inView(b.x, b.y, b.r)) continue;
@@ -627,7 +659,127 @@ export class Renderer {
     if (a > 0.01) this.drawVignette(ctx, w, h, 'rgb(220,20,40)', a * this.fxMul);
     if (this.stormFlash > 0.01) this.drawVignette(ctx, w, h, 'rgb(170,60,230)', this.stormFlash * 0.45 * this.fxMul);
 
+    if (v.state === 'alive') {
+      this.drawThreatArrows(ctx, v);
+      this.drawDamageDirs(ctx, v);
+    }
+
     if (view.cursor && !view.spectating && v.state === 'alive') this.drawCrosshair(ctx, view.cursor.x, view.cursor.y, v);
+  }
+
+  private addDamageDir(attacker: Player, dmg: number): void {
+    const k = Math.min(1, 0.45 + dmg / 40);
+    const cur = this.dmgDirs.find((d) => d.p === attacker);
+    if (cur) {
+      cur.t = 1.2;
+      cur.k = Math.max(cur.k, k);
+    } else {
+      this.dmgDirs.push({ p: attacker, x: attacker.x, y: attacker.y, t: 1.2, k });
+      if (this.dmgDirs.length > 6) this.dmgDirs.shift();
+    }
+  }
+
+  /** Arc rouge autour du personnage, tourné vers celui qui vient de le toucher. */
+  private drawDamageDirs(ctx: CanvasRenderingContext2D, v: Player): void {
+    if (!this.dmgDirs.length) return;
+    const { cam } = this;
+    const cx = cam.worldToScreenX(v.x);
+    const cy = cam.worldToScreenY(v.y);
+    // assez près du personnage pour ne pas passer sous l'interface du bas sur un petit téléphone
+    const r = Math.min(130, Math.max(64, Math.min(cam.w, cam.h) * 0.25));
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const d of this.dmgDirs) {
+      if (d.t <= 0) continue;
+      const a = Math.atan2(d.y - v.y, d.x - v.x);
+      const alpha = Math.min(1, d.t / 0.5) * (0.55 + 0.45 * d.k);
+      const half = 0.3;
+      ctx.globalAlpha = alpha * 0.35;
+      ctx.strokeStyle = '#ff2b2b';
+      ctx.lineWidth = 18;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, a - half, a + half);
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#ff3b30';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, a - half, a + half);
+      ctx.stroke();
+      // pointe vers l'extérieur
+      const tx = cx + Math.cos(a) * (r + 16);
+      const ty = cy + Math.sin(a) * (r + 16);
+      ctx.fillStyle = '#ff3b30';
+      ctx.strokeStyle = 'rgba(20,10,10,0.7)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(cx + Math.cos(a - 0.09) * (r + 4), cy + Math.sin(a - 0.09) * (r + 4));
+      ctx.lineTo(cx + Math.cos(a + 0.09) * (r + 4), cy + Math.sin(a + 0.09) * (r + 4));
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Petite flèche au bord de l'écran pour un ennemi hors champ, proche, qui tire dans notre direction.
+   * Repose uniquement sur ce qui se voit (son arme pointée vers nous, un tir récent).
+   */
+  private drawThreatArrows(ctx: CanvasRenderingContext2D, v: Player): void {
+    const { cam, world } = this;
+    const w = cam.w;
+    const h = cam.h;
+    // zone libre de l'interface (compteurs et carte en haut, barres et boutons en bas)
+    const left = 36;
+    const right = w - 36;
+    const top = h * 0.24 + 20;
+    const bottom = h - Math.max(130, h * 0.3);
+    const cx = cam.worldToScreenX(v.x);
+    const cy = cam.worldToScreenY(v.y);
+    for (const p of world.players) {
+      if (p === v || p.state !== 'alive') continue;
+      if (world.time - p.lastShotAt > 0.9) continue;
+      const dx = v.x - p.x;
+      const dy = v.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1300 || dist < 1) continue;
+      const sx = cam.worldToScreenX(p.x);
+      const sy = cam.worldToScreenY(p.y);
+      if (sx > 0 && sx < w && sy > 0 && sy < h) continue;
+      let diff = Math.atan2(dy, dx) - p.angle;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      if (Math.abs(diff) > 0.3) continue;
+      // point du bord de l'écran sur la droite joueur → ennemi
+      const ux = sx - cx;
+      const uy = sy - cy;
+      const kx = ux > 0 ? (right - cx) / ux : ux < 0 ? (left - cx) / ux : Infinity;
+      const ky = uy > 0 ? Math.max(0, bottom - cy) / uy : uy < 0 ? Math.min(0, top - cy) / uy : Infinity;
+      const k = Math.min(kx, ky);
+      const ax = cx + ux * k;
+      const ay = cy + uy * k;
+      const a = Math.atan2(uy, ux);
+      const pulse = 1 + 0.12 * Math.sin(this.time * 14);
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(a);
+      ctx.scale(pulse, pulse);
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#ff3b30';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-9, -11);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(-9, 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawCrosshair(ctx: CanvasRenderingContext2D, x: number, y: number, v: Player): void {

@@ -69,6 +69,7 @@ try {
   await page.goto(url);
   await page.waitForSelector('#m-play');
   log(!(await visible(page, '#rotate')), 'paysage : pas d’invite de rotation');
+  log(/^Version \d{4}-\d{2}-\d{2} · \w+/.test(await page.textContent('.version')), 'numéro de version affiché dans le menu');
   await expectTouchable(page, '#m-play', 'Bouton JOUER');
   await expectTouchable(page, '#m-options', 'Bouton Options du menu');
   await page.tap('#m-options');
@@ -145,6 +146,8 @@ try {
   });
   log(cam.x > x0 && cam.aiming, 'joysticks : déplacement et visée actifs');
   log(cam.dx < 1 && cam.dy < 1, `caméra centrée sur le joueur (écart ${cam.dx.toFixed(1)} × ${cam.dy.toFixed(1)} px)`);
+  const sharp = await page.evaluate(() => ({ res: window.__game.renderer.ground.resolution, tiles: window.__game.renderer.ground.tileCount, dpr: window.__game.renderer.dpr }));
+  log(sharp.res >= 1.25 && sharp.tiles > 0 && sharp.dpr === 2, `sol et canevas en haute définition (${JSON.stringify(sharp)})`);
   await page.evaluate(() => {
     for (const [sel, id] of [['.touch-zone.left', 11], ['.touch-zone.right', 12]]) {
       document.querySelector(sel).dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', bubbles: true }));

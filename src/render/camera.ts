@@ -38,6 +38,11 @@ export class Camera {
     return clamp(Math.min(this.w, this.h) / span, 0.5, 1.6) * this.userZoom;
   }
 
+  /** Zoom au sol (hors avion et chute), pour la résolution du décor. */
+  get restZoom(): number {
+    return this.baseZoom();
+  }
+
   setZoomFactor(f: number): void {
     this.targetZoomFactor = f;
   }

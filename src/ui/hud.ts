@@ -313,7 +313,7 @@ export class Hud {
   }
 
   private trimFeed(): void {
-    const max = this.touch ? 4 : 6;
+    const max = this.touch ? 3 : 6;
     while (this.feedItems.length > max) this.feedItems.shift()!.el.remove();
   }
 

@@ -87,6 +87,7 @@ export class Menu {
             <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer · <b>E</b> ramasser · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
           </div>
         </details>
+        <p class="version">Version ${__BUILD_ID__}</p>
       </div>`;
     this.preview = root.querySelector('#m-preview') as HTMLCanvasElement;
     const name = root.querySelector('#m-name') as HTMLInputElement;

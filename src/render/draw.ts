@@ -600,6 +600,29 @@ export function drawRoof(ctx: CanvasRenderingContext2D, b: Building, alpha: numb
   ctx.lineWidth = 4;
   ctx.strokeStyle = 'rgba(25,20,20,0.75)';
   ctx.strokeRect(b.x, b.y, b.w, b.h);
+  // Entrées : une encoche de bois sur le bord du toit avec une flèche vers l'intérieur
+  for (const d of b.doors) {
+    const horizontal = d.side === 'n' || d.side === 's';
+    const w = horizontal ? 66 : 16;
+    const h = horizontal ? 16 : 66;
+    ctx.fillStyle = '#7a5230';
+    ctx.fillRect(d.x - w / 2, d.y - h / 2, w, h);
+    ctx.strokeStyle = 'rgba(20,12,8,0.85)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(d.x - w / 2, d.y - h / 2, w, h);
+    const ix = d.inX - d.x;
+    const iy = d.inY - d.y;
+    const n = Math.hypot(ix, iy) || 1;
+    const ux = ix / n;
+    const uy = iy / n;
+    ctx.fillStyle = '#ffd93d';
+    ctx.beginPath();
+    ctx.moveTo(d.x + ux * 7, d.y + uy * 7);
+    ctx.lineTo(d.x - ux * 3 - uy * 7, d.y - uy * 3 + ux * 7);
+    ctx.lineTo(d.x - ux * 3 + uy * 7, d.y - uy * 3 - ux * 7);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -807,4 +830,37 @@ export function drawPlaneSprite(ctx: CanvasRenderingContext2D, x: number, y: num
     ctx.restore();
   }
   ctx.restore();
+}
+
+/** Vantail de porte entrouvert, dessiné côté intérieur de l'ouverture. */
+export function drawDoor(ctx: CanvasRenderingContext2D, d: Building['doors'][number]): void {
+  const half = 33;
+  let hx = d.x;
+  let hy = d.y;
+  let tx = d.x;
+  let ty = d.y;
+  if (d.side === 'n' || d.side === 's') {
+    const dir = d.side === 'n' ? 1 : -1;
+    hx = d.x - half;
+    tx = hx + 9;
+    ty = hy + dir * 31;
+  } else {
+    const dir = d.side === 'w' ? 1 : -1;
+    hy = d.y - half;
+    ty = hy + 9;
+    tx = hx + dir * 31;
+  }
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(20,12,8,0.85)';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.moveTo(hx, hy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+  ctx.strokeStyle = '#a9733a';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.moveTo(hx, hy);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
 }

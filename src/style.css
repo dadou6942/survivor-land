@@ -47,7 +47,7 @@ canvas#game { position: fixed; inset: 0; display: block; }
 .btn.big { font-size: 26px; padding: 14px 30px; letter-spacing: 2px; width: 100%; }
 
 /* ───────── Menu ───────── */
-#menu { position: fixed; inset: 0; overflow: auto; }
+#menu { position: fixed; inset: 0; overflow-x: hidden; overflow-y: auto; touch-action: pan-y; }
 .menu-bg {
   position: fixed; inset: 0; z-index: -1;
   background:
@@ -243,13 +243,13 @@ kbd {
   background: rgba(30,42,62,0.82); color: #fff; font: 900 18px var(--font); pointer-events: auto; touch-action: none;
 }
 .tbtn.ready { background: var(--accent); color: var(--ink); animation: pulse 0.7s infinite alternate; }
-.tbtn.pickup { right: 20px; bottom: 36%; }
-.tbtn.reload { right: 84px; bottom: 44%; }
-.tbtn.swap { right: 20px; bottom: 50%; }
-.tbtn.grenade { right: 84px; bottom: 56%; }
-.tbtn.heal { right: 20px; bottom: 62%; }
-.tbtn.map { left: auto; right: 150px; top: 12px; width: 44px; height: 44px; }
-.tbtn.jump { width: 120px; border-radius: 26px; right: 50%; transform: translateX(50%); bottom: 90px; background: var(--accent); color: var(--ink); }
+.tbtn.pickup { right: 14px; bottom: 18px; width: 58px; height: 58px; }
+.tbtn.reload { right: 82px; bottom: 18px; }
+.tbtn.heal { right: 14px; bottom: 84px; }
+.tbtn.grenade { right: 82px; bottom: 84px; }
+.tbtn.swap { right: 14px; bottom: 148px; }
+.tbtn.map { right: 130px; top: 12px; width: 44px; height: 44px; }
+.tbtn.jump { width: 120px; border-radius: 26px; right: 50%; transform: translateX(50%); bottom: 96px; background: var(--accent); color: var(--ink); }
 
 @media (pointer: coarse), (max-width: 900px) {
   .hud-bottom { width: calc(100vw - 20px); bottom: 6px; }
@@ -261,6 +261,28 @@ kbd {
   .mm-hint { display: none; }
   #h-prompt { font-size: 13px; }
   .reserve { display: none; }
-  #h-killfeed { top: 170px; font-size: 12px; }
+  #h-killfeed { top: 56px; left: 12px; right: auto; align-items: flex-start; font-size: 12px; margin-top: 78px; }
   #h-killfeed .feed { font-size: 12px; }
+  #h-banner { font-size: 18px; -webkit-text-stroke-width: 4px; }
+  .pill { font-size: 13px; padding: 3px 10px; }
+  .pill b { font-size: 16px; }
+}
+@media (max-height: 520px) {
+  .menu-card { margin: 2vh auto; padding: 12px 18px 16px; }
+  .logo { font-size: 40px; -webkit-text-stroke-width: 2px; text-shadow: 0 4px 0 var(--ink); }
+  .logo span { display: inline; }
+  .logo .l2 { margin-left: 0.25em; }
+  .tagline { display: none; }
+  .menu-grid { grid-template-columns: 200px 1fr; gap: 14px; }
+  #m-preview { width: 160px; height: 160px; }
+  .field { margin-bottom: 8px; }
+  .btn.big { font-size: 20px; padding: 8px; }
+}
+
+@media (max-width: 1150px) {
+  .reserve { display: none; }
+  .slot { width: 92px; }
+  .slot canvas { width: 84px; }
+  .hud-bottom { width: calc(100vw - 260px); }
+  .hud-minimap { width: min(190px, 26vmin); height: min(190px, 26vmin); }
 }

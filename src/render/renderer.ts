@@ -8,7 +8,7 @@ import { Camera } from './camera';
 import { Fx } from './fx';
 import { Ground, renderGround, renderMinimapBase } from './terrain';
 import {
-  drawBarrel, drawBush, drawCorpse, drawCrate, drawLoot, drawParachute, drawPlaneSprite, drawPlayer, drawRock,
+  drawBarrel, drawBush, drawCorpse, drawCrate, drawDoor, drawLoot, drawParachute, drawPlaneSprite, drawPlayer, drawRock,
   drawRoof, drawShadow, drawTreeCanopy, drawTreeTrunk, drawWallRect,
 } from './draw';
 import { damp } from '../util/math';
@@ -227,6 +227,10 @@ export class Renderer {
     // Murs, rochers, caisses
     const wallColor = '#5b4636';
     for (const o of this.visWalls) drawWallRect(ctx, o, wallColor);
+    for (const b of world.map.buildings) {
+      if (!inView(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h))) continue;
+      for (const d of b.doors) drawDoor(ctx, d);
+    }
     for (const o of this.visLow) {
       if (o.kind === 'rock') drawRock(ctx, o);
       else if (o.kind === 'crate') drawCrate(ctx, o, world.time);

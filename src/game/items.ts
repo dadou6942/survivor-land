@@ -104,8 +104,8 @@ export const CONSUMABLES: Record<ConsumableKind, ConsumableDef> = {
   medkit: { kind: 'medkit', name: 'Kit de soin', time: 4.5, max: 3, color: '#ff5d5d', icon: '✚' },
   shieldS: { kind: 'shieldS', name: 'Petit bouclier', time: 2.0, max: 5, color: '#6cb8ff', icon: '◆' },
   shieldL: { kind: 'shieldL', name: 'Grand bouclier', time: 3.5, max: 3, color: '#2f7bff', icon: '◆' },
-  grenade: { kind: 'grenade', name: 'Grenade', time: 0, max: 6, color: '#6b7d3a', icon: '●' },
-  trap: { kind: 'trap', name: 'Piège', time: 0, max: 4, color: '#b0793a', icon: '✸' },
+  grenade: { kind: 'grenade', name: 'Grenade', time: 0, max: 6, color: '#9bc24f', icon: '●' },
+  trap: { kind: 'trap', name: 'Piège', time: 0, max: 4, color: '#e0a860', icon: '✸' },
 };
 
 export const ARMOR_REDUCTION = [0, 0.12, 0.22, 0.32] as const;

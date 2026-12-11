@@ -2,8 +2,10 @@ import { CFG, BOT_NAMES, CLOTH_COLORS, SKIN_COLORS } from './config';
 import { GameMap, Obstacle } from './map';
 import { Rng } from '../util/rng';
 import { damp } from '../util/math';
-import { Bullet, GameEvent, Grenade, Player, Trap } from './types';
-import { AMMO_INFO, ARMOR_REDUCTION, CONSUMABLES, ConsumableKind, LootItem, LootPile, WeaponItem, generateLoot, lootName } from './items';
+import { Bullet, GameEvent, Grenade, Player, Smoke, Trap } from './types';
+import { AMMO_INFO, ARMOR_REDUCTION, CONSUMABLES, ConsumableKind, LootItem, LootPile, SODA_TIME, WeaponItem, generateLoot, lootName, supplyLoot } from './items';
+import { EventDirector } from './events';
+import { HATS, OUTFITS } from './cosmetics';
 import { createPlayer, currentDef, isLive } from './player';
 import * as combat from './combat';
 import { Zone } from './zone';
@@ -19,6 +21,13 @@ export interface WorldOptions {
   humanName?: string;
   skin?: string;
   cloth?: string;
+  /** Accessoire (chapeau…) du joueur humain. */
+  hat?: string;
+  outfit?: string;
+  /** Désactive ravitaillements et frappes aériennes (tests). */
+  noEvents?: boolean;
+  /** Niveau des bots. */
+  difficulty?: 'easy' | 'normal' | 'hard';
 }
 
 export interface Plane {
@@ -44,6 +53,8 @@ export class World {
   bullets: Bullet[] = [];
   grenades: Grenade[] = [];
   traps: Trap[] = [];
+  smokes: Smoke[] = [];
+  readonly director: EventDirector;
   loot: LootPile[] = [];
   events: GameEvent[] = [];
   over = false;
@@ -53,11 +64,15 @@ export class World {
   brains: BotBrain[] = [];
   /** Nombre de bots ayant choisi chaque bâtiment comme point de chute. */
   dropCount = new Map<number, number>();
+  /** Nombre de bots visant chaque village (évite les hécatombes à l'atterrissage). */
+  townDrops = new Map<number, number>();
+  readonly difficulty: 'easy' | 'normal' | 'hard';
 
   private nextId = 1;
 
   constructor(opts: WorldOptions) {
     this.rng = new Rng(opts.seed ^ 0x9e3779b9);
+    this.difficulty = opts.difficulty ?? 'normal';
     this.map = new GameMap(opts.seed);
     this.spawnLoot();
     const count = opts.playerCount ?? CFG.PLAYER_COUNT;
@@ -70,6 +85,8 @@ export class World {
         !isHuman,
         isHuman ? opts.skin ?? SKIN_COLORS[0] : this.rng.pick(SKIN_COLORS),
         isHuman ? opts.cloth ?? CLOTH_COLORS[5] : this.rng.pick(CLOTH_COLORS),
+        isHuman ? opts.hat ?? 'none' : this.rng.chance(0.65) ? this.rng.pick(HATS).id : 'none',
+        isHuman ? opts.outfit ?? 'plain' : this.rng.chance(0.4) ? this.rng.pick(OUTFITS).id : 'plain',
       );
       if (isHuman) this.human = p;
       this.players.push(p);
@@ -89,7 +106,9 @@ export class World {
     for (const p of this.players) {
       if (p.isBot) this.brains.push(new BotBrain(p, this, new Rng(this.rng.int(1, 1e9))));
     }
+    this.director = new EventDirector(this, new Rng(opts.noEvents ? 1 : this.rng.int(1, 1e9)), !opts.noEvents);
   }
+
 
   private makePlane(): Plane {
     const size = this.map.size;
@@ -155,7 +174,11 @@ export class World {
   update(dt: number): void {
     this.time += dt;
     this.updatePlane(dt);
-    this.zone.update(dt, (e) => this.emit(e));
+    // Fin de partie : la tempête accélère quand il ne reste qu'une poignée de survivants
+    const alive = this.aliveCount();
+    const zoneSpeed = this.plane.active ? 1 : alive <= 3 ? 1.6 : alive <= 6 ? 1.25 : 1;
+    this.zone.update(dt * zoneSpeed, (e) => this.emit(e));
+    this.director.update(dt);
     for (const b of this.brains) b.update(dt);
     for (const p of this.players) {
       if (p.state === 'alive') {
@@ -286,6 +309,10 @@ export class World {
     p.muzzleT = Math.max(0, p.muzzleT - dt);
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.rootT = Math.max(0, p.rootT - dt);
+    if (p.boostT > 0) {
+      p.boostT = Math.max(0, p.boostT - dt);
+      p.hp = Math.min(CFG.MAX_HP, p.hp + 2 * dt);
+    }
 
     // Changement d'arme
     if (inp.slot >= 0 && inp.slot < 3 && inp.slot !== p.sel) {
@@ -341,6 +368,7 @@ export class World {
     let mul = def.moveMul;
     if (p.inWater) mul *= CFG.WATER_SLOW;
     if (p.using) mul *= CFG.USE_SLOW;
+    if (p.boostT > 0) mul *= 1.25;
     if (p.rootT > 0) mul = 0;
     const tx = mx * CFG.PLAYER_SPEED * mul;
     const ty = my * CFG.PLAYER_SPEED * mul;
@@ -479,6 +507,7 @@ export class World {
       case 'medkit': return p.hp < CFG.MAX_HP;
       case 'shieldS': return p.shield < 50;
       case 'shieldL': return p.shield < CFG.MAX_SHIELD;
+      case 'soda': return p.boostT < 2;
       default: return true;
     }
   }
@@ -491,14 +520,15 @@ export class World {
     if (p.shield < 30) order.push('shieldL', 'shieldS');
     else if (p.shield < 50) order.push('shieldS', 'shieldL');
     else if (p.shield < CFG.MAX_SHIELD) order.push('shieldL');
+    if (p.hp < 90) order.push('soda');
     for (const k of order) if (this.canUse(p, k)) return k;
     return null;
   }
 
   useItem(p: Player, kind: ConsumableKind): void {
     if (!this.canUse(p, kind)) return;
-    if (kind === 'grenade') {
-      combat.throwGrenade(this, p);
+    if (kind === 'grenade' || kind === 'smoke') {
+      combat.throwGrenade(this, p, kind === 'grenade' ? 'frag' : 'smoke');
       return;
     }
     if (kind === 'trap') {
@@ -528,9 +558,32 @@ export class World {
       case 'medkit': p.hp = CFG.MAX_HP; break;
       case 'shieldS': p.shield = Math.min(50, p.shield + 25); break;
       case 'shieldL': p.shield = Math.min(CFG.MAX_SHIELD, p.shield + 50); break;
+      case 'soda': p.boostT = SODA_TIME; break;
       default: break;
     }
     this.emit({ type: 'heal', p });
+  }
+
+  // ───────────────────────── Fumée ─────────────────────────
+
+  /** Le point est-il dans un nuage de fumée ? */
+  inSmoke(x: number, y: number): boolean {
+    for (const s of this.smokes) if ((x - s.x) ** 2 + (y - s.y) ** 2 < (s.r * 0.85) ** 2) return true;
+    return false;
+  }
+
+  /** La fumée coupe-t-elle la ligne de vue entre deux points ? */
+  smokeBlocks(x1: number, y1: number, x2: number, y2: number): boolean {
+    for (const s of this.smokes) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((s.x - x1) * dx + (s.y - y1) * dy) / l2));
+      const px = x1 + dx * t - s.x;
+      const py = y1 + dy * t - s.y;
+      if (px * px + py * py < (s.r * 0.75) ** 2) return true;
+    }
+    return false;
   }
 
   // ───────────────────────── Dégâts ─────────────────────────
@@ -570,6 +623,16 @@ export class World {
     if (o.hp > 0) return;
     o.alive = false;
     this.emit({ type: 'destroy', x: hx, y: hy, kind: o.kind });
+    if (o.kind === 'supply') {
+      const cx = o.x + o.w / 2;
+      const cy = o.y + o.h / 2;
+      const items = supplyLoot(this.rng);
+      items.forEach((it, i) => {
+        const a = (i / items.length) * Math.PI * 2;
+        this.addLoot(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30, it);
+      });
+      return;
+    }
     if (o.kind === 'crate' || o.kind === 'barrel') {
       const cx = o.round ? o.x : o.x + o.w / 2;
       const cy = o.round ? o.y : o.y + o.h / 2;

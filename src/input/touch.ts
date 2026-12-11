@@ -2,12 +2,15 @@
 export interface TouchActions {
   pickup(): void;
   reload(): void;
-  swap(): void;
   grenade(): void;
+  smoke(): void;
+  trap(): void;
   heal(): void;
-  map(): void;
   jump(): void;
 }
+
+/** Inclinaison du joystick droit à partir de laquelle on tire (mode manuel). */
+export const FIRE_THRESHOLD = 0.55;
 
 class Stick {
   x = 0;
@@ -20,19 +23,30 @@ class Stick {
   private knob: HTMLElement;
   private readonly radius = 56;
 
-  constructor(private zone: HTMLElement, cls: string) {
+  constructor(private zone: HTMLElement, cls: string, private hotAt: number) {
     this.base = document.createElement('div');
     this.base.className = `stick-base ${cls}`;
     this.knob = document.createElement('div');
     this.knob.className = 'stick-knob';
+    if (hotAt < 1) {
+      const ring = document.createElement('div');
+      ring.className = 'stick-ring';
+      ring.style.width = ring.style.height = `${hotAt * this.radius * 2}px`;
+      this.base.appendChild(ring);
+    }
     this.base.appendChild(this.knob);
     zone.appendChild(this.base);
 
     zone.addEventListener('pointerdown', (e) => {
       if (this.pointer !== -1) return;
       if ((e.target as HTMLElement).closest('.tbtn')) return;
+      e.preventDefault();
       this.pointer = e.pointerId;
-      zone.setPointerCapture(e.pointerId);
+      try {
+        zone.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointeur déjà relâché */
+      }
       const r = zone.getBoundingClientRect();
       this.ox = e.clientX - r.left;
       this.oy = e.clientY - r.top;
@@ -46,16 +60,21 @@ class Stick {
       if (e.pointerId === this.pointer) this.move(e);
     });
     const end = (e: PointerEvent): void => {
-      if (e.pointerId !== this.pointer) return;
-      this.pointer = -1;
-      this.active = false;
-      this.x = 0;
-      this.y = 0;
-      this.base.style.display = 'none';
-      this.knob.style.transform = 'translate(-50%, -50%)';
+      if (e.pointerId === this.pointer) this.reset();
     };
     zone.addEventListener('pointerup', end);
     zone.addEventListener('pointercancel', end);
+    zone.addEventListener('lostpointercapture', end);
+  }
+
+  reset(): void {
+    this.pointer = -1;
+    this.active = false;
+    this.x = 0;
+    this.y = 0;
+    this.base.style.display = 'none';
+    this.base.classList.remove('hot');
+    this.knob.style.transform = 'translate(-50%, -50%)';
   }
 
   private move(e: PointerEvent): void {
@@ -69,6 +88,7 @@ class Stick {
     }
     this.x = dx / this.radius;
     this.y = dy / this.radius;
+    this.base.classList.toggle('hot', Math.hypot(this.x, this.y) > this.hotAt);
     this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
 }
@@ -77,9 +97,11 @@ export class TouchControls {
   readonly root: HTMLElement;
   private move: Stick;
   private aim: Stick;
-  private pickupBtn: HTMLElement;
-  private jumpBtn: HTMLElement;
+  private btn: Record<string, HTMLElement> = {};
+  private badges: Record<string, HTMLElement> = {};
+  private sig = '';
   enabled = false;
+  private visible = true;
 
   constructor(parent: HTMLElement, actions: TouchActions) {
     this.root = document.createElement('div');
@@ -89,43 +111,77 @@ export class TouchControls {
     const right = document.createElement('div');
     right.className = 'touch-zone right';
     this.root.append(left, right);
-    parent.appendChild(this.root);
-    this.move = new Stick(left, 'move');
-    this.aim = new Stick(right, 'aim');
+    parent.prepend(this.root);
+    this.move = new Stick(left, 'move', 2);
+    this.aim = new Stick(right, 'aim', FIRE_THRESHOLD);
 
-    const mk = (label: string, cls: string, fn: () => void): HTMLElement => {
+    const mk = (key: string, label: string, title: string, fn: () => void, badge = false): void => {
       const b = document.createElement('button');
-      b.className = `tbtn ${cls}`;
-      b.textContent = label;
+      b.className = `tbtn ${key}`;
+      b.type = 'button';
+      b.setAttribute('aria-label', title);
+      b.innerHTML = `<span class="lbl">${label}</span>`;
+      if (badge) {
+        const s = document.createElement('span');
+        s.className = 'badge';
+        b.appendChild(s);
+        this.badges[key] = s;
+      }
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
         fn();
       });
       right.appendChild(b);
-      return b;
+      this.btn[key] = b;
     };
-    this.pickupBtn = mk('E', 'pickup', actions.pickup);
-    mk('↻', 'reload', actions.reload);
-    mk('⇄', 'swap', actions.swap);
-    mk('●', 'grenade', actions.grenade);
-    mk('✚', 'heal', actions.heal);
-    mk('🗺', 'map', actions.map);
-    this.jumpBtn = mk('SAUTER', 'jump', actions.jump);
-    this.jumpBtn.style.display = 'none';
+    mk('pickup', 'E', 'Ramasser', actions.pickup);
+    mk('reload', '↻', 'Recharger', actions.reload);
+    mk('heal', '✚', 'Se soigner', actions.heal, true);
+    mk('grenade', '●', 'Grenade', actions.grenade, true);
+    mk('smoke', '☁', 'Fumigène', actions.smoke, true);
+    mk('trap', '✸', 'Piège', actions.trap, true);
+    mk('jump', 'SAUTER', 'Sauter de l\'avion', actions.jump);
+    this.btn.jump.style.display = 'none';
   }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    this.root.style.display = on ? 'block' : 'none';
+    this.apply();
   }
 
-  setCanPickup(can: boolean): void {
-    this.pickupBtn.classList.toggle('ready', can);
+  /** Masque les contrôles (mort, pause, fin de partie, carte ouverte). */
+  setVisible(on: boolean): void {
+    if (on === this.visible) return;
+    this.visible = on;
+    if (!on) {
+      this.move.reset();
+      this.aim.reset();
+    }
+    this.apply();
   }
 
-  setCanJump(can: boolean): void {
-    this.jumpBtn.style.display = can ? 'block' : 'none';
+  private apply(): void {
+    this.root.style.display = this.enabled && this.visible ? 'block' : 'none';
+  }
+
+  /** Met à jour l'état des boutons (une seule écriture DOM si rien ne change). */
+  setState(s: { pickup: boolean; jump: boolean; airborne: boolean; heals: number; grenades: number; smokes: number; traps: number }): void {
+    const sig = `${s.pickup}|${s.jump}|${s.airborne}|${s.heals}|${s.grenades}|${s.smokes}|${s.traps}`;
+    if (sig === this.sig) return;
+    this.sig = sig;
+    this.btn.pickup.classList.toggle('ready', s.pickup);
+    this.btn.jump.style.display = s.jump ? 'block' : 'none';
+    for (const k of ['pickup', 'reload', 'heal', 'grenade', 'smoke', 'trap']) this.btn[k].style.visibility = s.airborne ? 'hidden' : 'visible';
+    const counts: Record<string, number> = { heal: s.heals, grenade: s.grenades, smoke: s.smokes, trap: s.traps };
+    for (const [k, n] of Object.entries(counts)) {
+      this.badges[k].textContent = n ? String(n) : '';
+      this.btn[k].classList.toggle('off', n === 0);
+    }
+  }
+
+  highlight(key: string | null): void {
+    for (const [k, b] of Object.entries(this.btn)) b.classList.toggle('tuto', k === key);
   }
 
   get moveVec(): { x: number; y: number } {

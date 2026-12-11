@@ -3,7 +3,7 @@ import { Rng, makeValueNoise } from '../util/rng';
 import { clamp, dist2 } from '../util/math';
 import { distPointRect, pushCircleOutOfRect, segCircleT, segRectT, Vec2Out } from '../util/geom';
 
-export type ObstacleKind = 'wall' | 'tree' | 'rock' | 'crate' | 'barrel';
+export type ObstacleKind = 'wall' | 'tree' | 'rock' | 'crate' | 'barrel' | 'supply';
 
 /** Obstacle statique. Cercle : (x,y) = centre, r. Rectangle : (x,y) = coin haut-gauche, w, h. */
 export interface Obstacle {
@@ -404,6 +404,11 @@ export class GameMap {
 
   // ───────────────────────── Obstacles & grille ─────────────────────────
 
+  /** Caisse de ravitaillement posée en cours de partie. */
+  addSupplyCrate(cx: number, cy: number): Obstacle {
+    return this.addRect('supply', cx - 23, cy - 23, 46, 46, -1);
+  }
+
   private addCircle(kind: ObstacleKind, x: number, y: number, r: number, buildingId: number): Obstacle {
     const stats = obstacleStats(kind);
     const o: Obstacle = {
@@ -457,7 +462,8 @@ export class GameMap {
     }
   }
 
-  private circleHitsObstacle(x: number, y: number, r: number): boolean {
+  /** Un cercle de rayon r posé ici toucherait-il un obstacle ? */
+  circleHitsObstacle(x: number, y: number, r: number): boolean {
     let hit = false;
     this.queryObstacles(x - r, y - r, x + r, y + r, (o) => {
       if (hit) return;
@@ -547,5 +553,6 @@ function obstacleStats(kind: ObstacleKind): { hp: number; destructible: boolean 
     case 'tree': return { hp: 150, destructible: true };
     case 'crate': return { hp: 45, destructible: true };
     case 'barrel': return { hp: 30, destructible: true };
+    case 'supply': return { hp: 120, destructible: true };
   }
 }

@@ -1,7 +1,9 @@
 import type { Camera } from '../render/camera';
 import type { Player } from '../game/types';
 import type { ConsumableKind } from '../game/items';
-import { TouchControls } from './touch';
+import { FIRE_THRESHOLD, TouchControls } from './touch';
+import { currentDef } from '../game/player';
+import { angleDiff } from '../util/math';
 
 export interface InputCallbacks {
   onMap(): void;
@@ -24,6 +26,15 @@ export class InputManager {
   private cleanup: (() => void)[] = [];
   /** Dernier angle de visée tactile. */
   private touchAim = 0;
+  /** Ligne de visée à afficher sur mobile (null : rien). */
+  aimLine: { angle: number; firing: boolean } | null = null;
+  /** Tir automatique sur mobile quand le joystick droit est relâché. */
+  autoFire = false;
+  /**
+   * Recherche de cible pour l'aide à la visée : ennemi visible dans un cône autour de `angle`
+   * (ou n'importe où à portée si `angle` est null).
+   */
+  assist: ((p: Player, angle: number | null, cone: number) => { x: number; y: number } | null) | null = null;
 
   constructor(target: HTMLElement, private cb: InputCallbacks) {
     const on = <K extends keyof WindowEventMap>(t: Window | HTMLElement, type: K | string, fn: (e: any) => void, opts?: AddEventListenerOptions): void => {
@@ -72,7 +83,8 @@ export class InputManager {
     on(window, 'touchstart', () => {
       this.touchMode = true;
       this.touch?.setEnabled(true);
-    });
+    }, { passive: true });
+    if (matchMedia('(pointer: coarse)').matches) this.touchMode = true;
   }
 
   private norm(e: KeyboardEvent): string {
@@ -91,6 +103,7 @@ export class InputManager {
       case ' ': this.pending.jump = true; break;
       case 'g': this.pending.use = 'grenade'; break;
       case 't': this.pending.use = 'trap'; break;
+      case 'f': this.pending.use = 'smoke'; break;
       case 'h': this.cb.onSmartHeal(); break;
       case 'm':
       case 'Tab': this.cb.onMap(); break;
@@ -102,6 +115,7 @@ export class InputManager {
       case 'Digit5': this.pending.use = 'medkit'; break;
       case 'Digit6': this.pending.use = 'shieldS'; break;
       case 'Digit7': this.pending.use = 'shieldL'; break;
+      case 'Digit8': this.pending.use = 'soda'; break;
       default: break;
     }
   }
@@ -129,6 +143,7 @@ export class InputManager {
     if (k.has('s') || k.has('ArrowDown')) my += 1;
 
     let fire = this.mouseDown;
+    this.aimLine = null;
     if (this.touch?.enabled) {
       const mv = this.touch.moveVec;
       if (Math.hypot(mv.x, mv.y) > 0.08) {
@@ -137,15 +152,31 @@ export class InputManager {
       }
       const a = this.touch.aimState;
       if (a.active && a.mag > 0.2) {
-        this.touchAim = Math.atan2(a.y, a.x);
-        inp.aim = this.touchAim;
+        let ang = Math.atan2(a.y, a.x);
+        // aide à la visée : légère aimantation vers l'ennemi visible le plus proche de la direction visée
+        const t = this.assist?.(p, ang, 0.26);
+        if (t) ang += angleDiff(ang, Math.atan2(t.y - p.y, t.x - p.x)) * 0.7;
+        this.touchAim = ang;
+        inp.aim = ang;
         inp.aimDist = 140 + a.mag * 380;
-        fire = a.mag > 0.55;
+        fire = a.mag > FIRE_THRESHOLD;
+        this.aimLine = { angle: ang, firing: fire };
       } else if (this.mouseActive && !this.touchMode) {
         this.aimWithMouse(p, cam);
       } else {
+        fire = false;
+        const auto = this.autoFire ? this.assist?.(p, null, 0) : null;
+        if (auto) {
+          // tir automatique : vise et tire sur l'ennemi le plus proche
+          this.touchAim = Math.atan2(auto.y - p.y, auto.x - p.x);
+          inp.aimDist = Math.hypot(auto.x - p.x, auto.y - p.y);
+          fire = !p.using && (currentDef(p).auto ? true : !p.fireLatch);
+          this.aimLine = { angle: this.touchAim, firing: true };
+        } else if (Math.hypot(mx, my) > 0.3) {
+          // sans visée, on regarde là où l'on marche
+          this.touchAim = Math.atan2(my, mx);
+        }
         inp.aim = this.touchAim;
-        if (!a.active) fire = false;
       }
     } else {
       this.aimWithMouse(p, cam);

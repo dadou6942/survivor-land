@@ -9,8 +9,9 @@ import { Fx } from './fx';
 import { Ground, renderGround, renderMinimapBase } from './terrain';
 import {
   drawBarrel, drawBush, drawCorpse, drawCrate, drawDoor, drawLoot, drawParachute, drawPlaneSprite, drawPlayer, drawRock,
-  drawRoof, drawShadow, drawTreeCanopy, drawTreeTrunk, drawWallRect,
+  drawRoof, drawShadow, drawSupplyCrate, drawTreeCanopy, drawTreeTrunk, drawWallRect,
 } from './draw';
+import { SUPPLY_FALL } from '../game/events';
 import { damp } from '../util/math';
 
 export interface RenderView {
@@ -22,7 +23,12 @@ export interface RenderView {
   lookY: number;
   /** Le joueur spectateur n'a pas de crosshair. */
   spectating: boolean;
+  /** Ligne de visée tactile. */
+  aimLine: { angle: number; firing: boolean } | null;
 }
+
+/** 0 = basse, 1 = moyenne, 2 = haute. */
+export type QualityLevel = 0 | 1 | 2;
 
 export class Renderer {
   readonly cam = new Camera();
@@ -40,6 +46,12 @@ export class Renderer {
   private stormFlash = 0;
   private lastViewer: Player | null = null;
 
+  /** Niveau de détail du rendu. */
+  quality: QualityLevel = 2;
+  /** Atténuation des flashs (option « effets réduits »). */
+  fxMul = 1;
+  private vignette: HTMLCanvasElement;
+
   private visWalls: Obstacle[] = [];
   private visLow: Obstacle[] = [];
   private visTrees: Obstacle[] = [];
@@ -48,6 +60,20 @@ export class Renderer {
     this.ctx = canvas.getContext('2d')!;
     this.ground = renderGround(world.map);
     this.minimapBase = renderMinimapBase(world.map, this.ground);
+    // Vignette pré-rendue en basse résolution (dégradé doux : l'étirement est invisible).
+    this.vignette = document.createElement('canvas');
+    this.vignette.width = this.vignette.height = 128;
+    const g = this.vignette.getContext('2d')!;
+    const grad = g.createRadialGradient(64, 64, 26, 64, 64, 92);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(1, 'rgba(255,255,255,1)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+  }
+
+  setQuality(q: QualityLevel): void {
+    this.quality = q;
+    this.fx.max = q === 0 ? 320 : q === 1 ? 700 : 1400;
   }
 
   resize(w: number, h: number, dpr: number): void {
@@ -127,6 +153,12 @@ export class Renderer {
           if (e.p === viewer) cam.addTrauma(0.2);
           break;
         }
+        case 'supplyLanded': {
+          fx.ring(e.x, e.y, 14, 'rgba(255,255,255,0.8)', 0.5, 260);
+          fx.burst(e.x, e.y, 16, { kind: 'smoke', color: 'rgba(235,225,200,0.7)', speed: 160, life: 0.9, size: 10, drag: 3, grow: 34 });
+          if (viewer && Math.hypot(e.x - viewer.x, e.y - viewer.y) < 700) cam.addTrauma(0.25);
+          break;
+        }
         case 'trapTriggered': {
           fx.sparks(e.x, e.y, 0, '#ffd27a', 10);
           fx.ring(e.x, e.y, 10, 'rgba(255,210,120,0.8)', 0.35, 200);
@@ -195,9 +227,10 @@ export class Renderer {
     const B = cam.bottom + 60;
     const inView = (x: number, y: number, pad = 0): boolean => x > L - pad && x < R + pad && y > T - pad && y < B + pad;
 
-    // Sol
-    ctx.drawImage(this.ground.canvas, 0, 0, world.map.size, world.map.size);
-    this.drawWater(ctx, inView);
+    // Sol : seule la portion visible de l'image est copiée
+    this.drawGround(ctx, L, T, R, B);
+    if (this.quality > 0) this.drawWater(ctx, inView);
+    this.drawStrikes(ctx, inView);
 
     // Collecte des obstacles visibles
     this.visWalls.length = 0;
@@ -212,7 +245,7 @@ export class Renderer {
     // Butin
     const near = world.nearestLoot(v.x, v.y, CFG.PICKUP_RANGE);
     for (const l of world.loot) {
-      if (inView(l.x, l.y, 30)) drawLoot(ctx, l.item, l.x, l.y, this.time, l === near && v.state === 'alive');
+      if (inView(l.x, l.y, 30)) drawLoot(ctx, l.item, l.x, l.y, this.time, l === near && v.state === 'alive', this.quality > 0);
     }
 
     // Pièges
@@ -234,6 +267,7 @@ export class Renderer {
     for (const o of this.visLow) {
       if (o.kind === 'rock') drawRock(ctx, o);
       else if (o.kind === 'crate') drawCrate(ctx, o, world.time);
+      else if (o.kind === 'supply') drawSupplyCrate(ctx, o.x + o.w / 2, o.y + o.h / 2, o.w / 2, world.time, o.hitT, o.hp < o.maxHp * 0.5);
       else drawBarrel(ctx, o, world.time);
     }
     for (const o of this.visTrees) drawTreeTrunk(ctx, o);
@@ -248,7 +282,7 @@ export class Renderer {
     // Joueurs (triés par y pour un recouvrement naturel)
     const drawn = world.players.filter((p) => p.state !== 'dead' && inView(p.x, p.y, 40));
     drawn.sort((a, b) => a.y - b.y);
-    for (const p of drawn) this.footsteps(p);
+    if (this.quality > 0) for (const p of drawn) this.footsteps(p);
     for (const p of drawn) this.drawOnePlayer(ctx, p, v);
 
     // Grenades
@@ -257,14 +291,14 @@ export class Renderer {
       const f = Math.min(1, g.flight / g.flightDur);
       const h = Math.sin(f * Math.PI) * 46;
       drawShadow(ctx, g.x, g.y + 3, 6, 4, 0.3);
-      ctx.fillStyle = '#6b7d3a';
+      ctx.fillStyle = g.kind === 'smoke' ? '#9aa3ad' : '#6b7d3a';
       ctx.strokeStyle = 'rgba(20,20,28,0.8)';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(g.x, g.y - h, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      if (f >= 1) {
+      if (f >= 1 && g.kind === 'frag') {
         const blink = Math.sin(g.fuse * (14 + (2.2 - g.fuse) * 8)) > 0;
         ctx.fillStyle = blink ? '#ff4d3d' : '#3c4a1e';
         ctx.beginPath();
@@ -286,6 +320,10 @@ export class Renderer {
     ctx.lineCap = 'round';
     for (const b of world.bullets) {
       if (!inView(b.x, b.y)) continue;
+      if (b.look === 'rocket' || b.look === 'bolt') {
+        this.drawProjectile(ctx, b.x, b.y, Math.atan2(b.vy, b.vx), b.look);
+        continue;
+      }
       const speed = Math.hypot(b.vx, b.vy) || 1;
       const len = Math.min(52, speed * 0.036);
       const tx2 = b.x - (b.vx / speed) * len;
@@ -315,6 +353,8 @@ export class Renderer {
       drawBush(ctx, b.x, b.y, b.r, inside ? 0.62 : 1);
     }
 
+    this.drawSmokes(ctx, inView);
+
     // Toits
     for (const b of world.map.buildings) {
       if (!inView(b.x + b.w / 2, b.y + b.h / 2, Math.max(b.w, b.h))) continue;
@@ -325,7 +365,9 @@ export class Renderer {
       drawRoof(ctx, b, next);
     }
 
+    this.drawDrops(ctx, inView);
     this.drawPlane(ctx);
+    if (view.aimLine && v.state === 'alive' && !view.spectating) this.drawAimLine(ctx, v, view.aimLine);
     this.drawFx(ctx, inView);
     this.drawZone(ctx, L, T, R, B);
 
@@ -363,6 +405,12 @@ export class Renderer {
     }
     if (p.state === 'plane') return;
     let alpha = 1;
+    // caché dans la fumée (sauf de près, ou si l'on est dans le même nuage)
+    if (!isViewer && this.world.smokes.length && this.world.inSmoke(p.x, p.y)) {
+      const d = Math.hypot(p.x - viewer.x, p.y - viewer.y);
+      if (d > 90 && !(this.world.inSmoke(viewer.x, viewer.y) && d < 200)) return;
+      alpha = 0.6;
+    }
     if (!isViewer && p.inBush) {
       const d = Math.hypot(p.x - viewer.x, p.y - viewer.y);
       const shotRecently = this.world.time - p.lastShotAt < 1.2;
@@ -517,12 +565,20 @@ export class Renderer {
   /** Tempête : voile violet hors du cercle sûr, bord animé et prochain cercle annoncé. */
   private drawZone(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
     const z = this.world.zone;
+    const far = (x: number, y: number): number => Math.hypot(x - z.x, y - z.y);
+    const allInside = Math.max(far(l, t), far(r, t), far(l, b), far(r, b)) < z.r;
+    // cercle entièrement hors de la vue : rien à dessiner de son bord
+    const cx = Math.max(l, Math.min(z.x, r));
+    const cy = Math.max(t, Math.min(z.y, b));
+    const edgeVisible = !allInside && Math.hypot(cx - z.x, cy - z.y) < z.r + 10;
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(l - 100, t - 100, r - l + 200, b - t + 200);
-    ctx.arc(z.x, z.y, Math.max(0.01, z.r), 0, Math.PI * 2, true);
-    ctx.fillStyle = 'rgba(122,32,176,0.36)';
-    ctx.fill('evenodd');
+    if (!allInside) {
+      ctx.beginPath();
+      ctx.rect(l - 100, t - 100, r - l + 200, b - t + 200);
+      if (edgeVisible) ctx.arc(z.x, z.y, Math.max(0.01, z.r), 0, Math.PI * 2, true);
+      ctx.fillStyle = 'rgba(122,32,176,0.36)';
+      ctx.fill('evenodd');
+    }
     ctx.lineWidth = 7;
     ctx.strokeStyle = 'rgba(205,120,255,0.85)';
     ctx.beginPath();
@@ -561,20 +617,8 @@ export class Renderer {
     // Vignette de dégâts / vie faible
     const low = v.state === 'alive' && v.hp < 30 ? (0.25 + 0.15 * Math.sin(this.time * 6)) * (1 - v.hp / 30) : 0;
     const a = Math.min(0.75, this.dmgFlash * 0.6 + low);
-    if (a > 0.01) {
-      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
-      g.addColorStop(0, 'rgba(220,20,40,0)');
-      g.addColorStop(1, `rgba(220,20,40,${a})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }
-    if (this.stormFlash > 0.01) {
-      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
-      g.addColorStop(0, 'rgba(170,60,230,0)');
-      g.addColorStop(1, `rgba(170,60,230,${this.stormFlash * 0.45})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }
+    if (a > 0.01) this.drawVignette(ctx, w, h, 'rgb(220,20,40)', a * this.fxMul);
+    if (this.stormFlash > 0.01) this.drawVignette(ctx, w, h, 'rgb(170,60,230)', this.stormFlash * 0.45 * this.fxMul);
 
     if (view.cursor && !view.spectating && v.state === 'alive') this.drawCrosshair(ctx, view.cursor.x, view.cursor.y, v);
   }
@@ -648,6 +692,186 @@ export class Renderer {
         ctx.stroke();
       }
     }
+    ctx.restore();
+  }
+
+  /** Roquette (avec traînée de fumée) ou carreau d'arbalète. */
+  private drawProjectile(ctx: CanvasRenderingContext2D, x: number, y: number, a: number, look: 'rocket' | 'bolt'): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a);
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = 'rgba(20,20,28,0.8)';
+    if (look === 'rocket') {
+      if (this.quality > 0) this.fx.smoke(x - Math.cos(a) * 16, y - Math.sin(a) * 16, 1, 6, 'rgba(200,200,200,0.6)');
+      ctx.fillStyle = '#ffb347';
+      ctx.beginPath();
+      ctx.moveTo(-12, -3);
+      ctx.lineTo(-22 - Math.random() * 6, 0);
+      ctx.lineTo(-12, 3);
+      ctx.fill();
+      ctx.fillStyle = '#5f7a46';
+      ctx.fillRect(-12, -3.5, 18, 7);
+      ctx.strokeRect(-12, -3.5, 18, 7);
+      ctx.fillStyle = '#e0503a';
+      ctx.beginPath();
+      ctx.moveTo(6, -3.5);
+      ctx.lineTo(13, 0);
+      ctx.lineTo(6, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = '#7a5230';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-20, 0);
+      ctx.lineTo(6, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#d0d6dc';
+      ctx.beginPath();
+      ctx.moveTo(6, -3);
+      ctx.lineTo(12, 0);
+      ctx.lineTo(6, 3);
+      ctx.fill();
+      ctx.fillStyle = '#e74c3c';
+      ctx.fillRect(-20, -3, 5, 6);
+    }
+    ctx.restore();
+  }
+
+  /** Nuages de fumée : plusieurs bouffées grises qui ondulent. */
+  private drawSmokes(ctx: CanvasRenderingContext2D, inView: (x: number, y: number, pad?: number) => boolean): void {
+    for (const s of this.world.smokes) {
+      if (!inView(s.x, s.y, s.r)) continue;
+      const fade = Math.min(1, (s.life - s.t) / 2) * Math.min(1, s.t * 3);
+      ctx.fillStyle = 'rgba(214,218,224,0.8)';
+      const n = this.quality === 0 ? 5 : 9;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + s.t * 0.15;
+        const d = i === 0 ? 0 : s.r * 0.5;
+        const r = s.r * (i === 0 ? 0.7 : 0.48) + Math.sin(s.t * 1.3 + i) * 4;
+        ctx.globalAlpha = fade * 0.55;
+        ctx.beginPath();
+        ctx.arc(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Zones de frappe aérienne : alerte rouge clignotante puis bombardement. */
+  private drawStrikes(ctx: CanvasRenderingContext2D, inView: (x: number, y: number, pad?: number) => boolean): void {
+    for (const s of this.world.director.strikes) {
+      if (!inView(s.x, s.y, s.r)) continue;
+      const blink = s.warn > 0 ? 0.5 + 0.5 * Math.sin(this.time * 10) : 1;
+      ctx.fillStyle = `rgba(230,40,40,${0.12 + 0.1 * blink})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.setLineDash([18, 12]);
+      ctx.lineDashOffset = -this.time * 40;
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255,70,60,0.9)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (s.warn > 0) {
+        ctx.font = '900 44px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillStyle = '#ff5b4a';
+        const txt = `⚠ ${Math.ceil(s.warn)}`;
+        ctx.strokeText(txt, s.x, s.y + 14);
+        ctx.fillText(txt, s.x, s.y + 14);
+      }
+    }
+  }
+
+  /** Ravitaillements en descente : ombre au sol qui grossit, caisse sous parachute. */
+  private drawDrops(ctx: CanvasRenderingContext2D, inView: (x: number, y: number, pad?: number) => boolean): void {
+    for (const d of this.world.director.drops) {
+      if (d.fall <= 0 || !inView(d.x, d.y, 300)) continue;
+      const k = d.fall / SUPPLY_FALL;
+      const lift = k * 260;
+      drawShadow(ctx, d.x, d.y + 4, 26 * (1 - k * 0.6), 18 * (1 - k * 0.6), 0.3);
+      ctx.strokeStyle = 'rgba(255,217,61,0.85)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, 30, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const cy = d.y - lift;
+      ctx.strokeStyle = 'rgba(40,40,40,0.7)';
+      ctx.lineWidth = 1.5;
+      for (const sx of [-18, 18]) {
+        ctx.beginPath();
+        ctx.moveTo(d.x + sx, cy - 10);
+        ctx.lineTo(d.x + sx * 1.6, cy - 52);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e74c3c';
+      ctx.beginPath();
+      ctx.ellipse(d.x, cy - 58, 44, 22, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20,20,28,0.8)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(d.x - 7, cy - 78, 14, 20);
+      drawSupplyCrate(ctx, d.x, cy, 23, this.time);
+    }
+  }
+
+  /** Vignette colorée : le masque pré-rendu est teinté par composition. */
+  private tint: HTMLCanvasElement | null = null;
+  private drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, color: string, alpha: number): void {
+    if (!this.tint) {
+      this.tint = document.createElement('canvas');
+      this.tint.width = this.tint.height = 128;
+    }
+    const g = this.tint.getContext('2d')!;
+    g.globalCompositeOperation = 'copy';
+    g.drawImage(this.vignette, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color;
+    g.fillRect(0, 0, 128, 128);
+    g.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = Math.min(1, alpha);
+    ctx.drawImage(this.tint, 0, 0, w, h);
+    ctx.globalAlpha = 1;
+  }
+
+  private drawGround(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
+    const size = this.world.map.size;
+    const img = this.ground.canvas;
+    const k = img.width / size;
+    const x0 = Math.max(0, Math.floor(l));
+    const y0 = Math.max(0, Math.floor(t));
+    const x1 = Math.min(size, Math.ceil(r));
+    const y1 = Math.min(size, Math.ceil(b));
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.drawImage(img, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+  }
+
+  /** Ligne de visée en pointillés (mobile) : rouge quand on tire. */
+  private drawAimLine(ctx: CanvasRenderingContext2D, p: Player, aim: { angle: number; firing: boolean }): void {
+    const def = currentDef(p);
+    const len = def.melee ? def.range + 10 : Math.min(def.range, 560);
+    const c = Math.cos(aim.angle);
+    const s = Math.sin(aim.angle);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.setLineDash([10, 12]);
+    ctx.lineDashOffset = -this.time * 40;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = aim.firing ? 'rgba(255,80,70,0.75)' : 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.moveTo(p.x + c * 30, p.y + s * 30);
+    ctx.lineTo(p.x + c * len, p.y + s * len);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
   }
 

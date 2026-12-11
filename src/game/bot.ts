@@ -21,6 +21,8 @@ const VIEW = 720;
 export class BotBrain {
   readonly skill: number;
   private reaction: number;
+  /** Multiplicateur d'erreur de visée selon la difficulté. */
+  private aimMul: number;
   private ideal: number;
 
   private thinkT: number;
@@ -66,8 +68,11 @@ export class BotBrain {
 
   constructor(private p: Player, private w: World, private rng: Rng) {
     // distribution triangulaire : beaucoup de bots moyens, quelques bons et quelques novices
-    this.skill = clamp(0.2 + (rng.next() + rng.next()) * 0.4, 0.2, 1);
-    this.reaction = 0.62 - 0.4 * this.skill;
+    const base = clamp(0.2 + (rng.next() + rng.next()) * 0.4, 0.2, 1);
+    const diff = w.difficulty;
+    this.skill = diff === 'easy' ? base * 0.6 : diff === 'hard' ? clamp(base + 0.22, 0.35, 1) : base;
+    this.aimMul = diff === 'easy' ? 1.45 : diff === 'hard' ? 0.8 : 1;
+    this.reaction = (0.62 - 0.4 * this.skill) * (diff === 'easy' ? 1.4 : 1);
     this.ideal = rng.range(0.8, 1.25);
     this.thinkT = rng.range(0, 0.3);
     this.strafeDir = rng.chance(0.5) ? 1 : -1;
@@ -132,11 +137,19 @@ export class BotBrain {
       if (perp > 1000) continue;
       cands.push({ b, score: b.lootPoints.length + rng.range(0, 3) - perp / 400 });
     }
-    // Au plus 2 bots par bâtiment pour éviter les mêlées générales à l'atterrissage.
-    const free = cands.filter((c) => (w.dropCount.get(c.b.id) ?? 0) < 2);
+    // Au plus 2 bots par bâtiment et 4 par village pour éviter les mêlées générales à l'atterrissage.
+    const townOf = (b: Building): number =>
+      w.map.towns.findIndex((t) => Math.hypot(t.x - (b.x + b.w / 2), t.y - (b.y + b.h / 2)) < t.r + 80);
+    const free = cands.filter((c) => {
+      if ((w.dropCount.get(c.b.id) ?? 0) >= 2) return false;
+      const t = townOf(c.b);
+      return t < 0 || (w.townDrops.get(t) ?? 0) < 4;
+    });
     if (free.length && rng.chance(0.75)) {
       const b = free[Math.floor(rng.next() * free.length)].b;
       w.dropCount.set(b.id, (w.dropCount.get(b.id) ?? 0) + 1);
+      const t = townOf(b);
+      if (t >= 0) w.townDrops.set(t, (w.townDrops.get(t) ?? 0) + 1);
       this.jumpTarget = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     } else {
       const pt = w.map.randomLandPoint(rng, 300);
@@ -173,6 +186,7 @@ export class BotBrain {
       const eb = w.map.buildingAt(e.x, e.y);
       if (eb && eb !== here && d > 260 && !(shotRecently && d < 600)) continue;
       if (!w.map.hasLineOfSight(p.x, p.y, e.x, e.y)) continue;
+      if (d > 110 && (w.inSmoke(e.x, e.y) || w.smokeBlocks(p.x, p.y, e.x, e.y)) && !(shotRecently && d < 300)) continue;
       const score = d * (e === this.target ? 0.7 : 1) * (e.isBot ? 1.0 : 0.85);
       if (score < bestScore) {
         bestScore = score;
@@ -199,7 +213,14 @@ export class BotBrain {
     if (!this.targetVisible) this.pickLoot();
     else this.lootTarget = null;
 
-    // Caisse à casser
+    // Caisse à casser (un ravitaillement proche passe avant tout)
+    if (!this.targetVisible && this.armed() && p.hp > 40) {
+      const supply = w.director.nearestCrate(p.x, p.y, 900);
+      if (supply) {
+        this.crate = supply;
+        this.lootTarget = null;
+      }
+    }
     if (!this.targetVisible && !this.lootTarget && !this.crate) this.pickCrate();
     if (this.crate && !this.crate.alive) this.crate = null;
   }
@@ -231,7 +252,8 @@ export class BotBrain {
         if (!has) score = 0.01;
         // préférence de portée
         score *= 1 - Math.min(0.6, Math.abs(dist - d.ideal * this.ideal) / 1400);
-        if (dist < 90 && d.kind === 'sniper') score *= 0.3;
+        if (dist < 90 && (d.kind === 'sniper' || d.kind === 'crossbow')) score *= 0.3;
+        if (dist < 190 && d.explode) score *= 0.05;
       } else if (dist > 90) score *= dist > 200 ? 0.15 : 0.5;
       else score *= 2.2;
       if (score > best) {
@@ -306,6 +328,8 @@ export class BotBrain {
           case 'shieldL': return have < 2 ? 28 : 10;
           case 'shieldS': return have < 4 ? 20 : 8;
           case 'grenade': return have < 4 ? 20 : 8;
+          case 'soda': return have < 2 ? 16 : 4;
+          case 'smoke': return have < 2 ? 10 : 2;
           default: return have < 2 ? 8 : 2;
         }
       }
@@ -347,6 +371,18 @@ export class BotBrain {
     const needRun = outside || dSafe > safeR - 70;
     // pas de panique si loin d'être touché et que la zone n'a pas commencé à bouger
     const urgent = outside || (z.shrinking && dSafe > safeR - 30);
+
+    // 1 bis. Frappe aérienne : on file hors de la zone rouge
+    const strike = w.director.dangerAt(p.x, p.y);
+    if (strike) {
+      const dx = p.x - strike.x;
+      const dy = p.y - strike.y;
+      const d = Math.hypot(dx, dy) || 1;
+      inp.moveX = dx / d;
+      inp.moveY = dy / d;
+      if (this.target && this.targetVisible) this.aimAtPoint(dt, this.target.x, this.target.y);
+      return;
+    }
 
     // 2. Combat
     const t = this.target;
@@ -512,6 +548,7 @@ export class BotBrain {
     else if (p.hp < 70) order.push('bandage', 'medkit');
     if (p.shield < 30) order.push('shieldL', 'shieldS');
     else if (p.shield < 50) order.push('shieldS');
+    if (p.hp < 85) order.push('soda');
     for (const k of order) {
       if (w.canUse(p, k)) {
         p.input.use = k;
@@ -598,8 +635,12 @@ export class BotBrain {
         this.grenadeT = 6 + this.rng.range(0, 5);
       } else this.grenadeT = 1.5;
     }
-    // Piège en fuite
+    // Piège ou fumigène en fuite
     if (scared && p.items.trap > 0 && d < 260 && this.rng.chance(0.05)) inp.use = 'trap';
+    else if (scared && p.items.smoke > 0 && d < 400 && this.rng.chance(0.04)) {
+      inp.use = 'smoke';
+      inp.aimDist = 60;
+    }
     // Soins d'urgence derrière un obstacle (si l'ennemi est loin)
     if (!hasGun && p.hp < 50 && d > 350) this.tryHeal();
   }
@@ -620,7 +661,7 @@ export class BotBrain {
     if (this.aimErrT <= 0) {
       const d = Math.hypot(x - p.x, y - p.y);
       const sigma = 0.17 - 0.09 * this.skill + d * 0.00011 * (1.3 - this.skill);
-      this.aimErr = this.rng.gauss() * sigma * 0.55;
+      this.aimErr = this.rng.gauss() * sigma * 0.55 * this.aimMul;
       this.aimErrT = 0.3 + this.rng.next() * 0.25;
     }
     const want = Math.atan2(y - p.y, x - p.x) + this.aimErr;

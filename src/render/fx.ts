@@ -19,13 +19,17 @@ export interface Particle {
   text?: string;
 }
 
-const MAX = 1400;
-
 export class Fx {
   list: Particle[] = [];
+  /** Nombre maximal de particules (réduit en qualité basse). */
+  max = 1400;
 
   add(p: Partial<Particle> & { kind: ParticleKind; x: number; y: number }): void {
-    if (this.list.length >= MAX) this.list.shift();
+    if (this.list.length >= this.max) {
+      // remplace la plus ancienne (évite le décalage coûteux d'un shift())
+      this.list[0] = this.list[this.list.length - 1];
+      this.list.pop();
+    }
     this.list.push({
       vx: 0, vy: 0, life: 0.5, max: 0.5, size: 3, color: '#fff', rot: 0, vrot: 0, drag: 0, grow: 0,
       ...p,

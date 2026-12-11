@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vitest/config';
 import { readdirSync, statSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 
 /** Liste récursive des fichiers du dossier public (manifeste, icônes). */
@@ -42,8 +43,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   if (req.mode === 'navigate') {
+    // no-cache : toujours revalider auprès du serveur (le cache HTTP de GitHub Pages dure 10 min)
     e.respondWith(
-      fetch(req)
+      fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('./index.html', copy));
@@ -73,9 +75,23 @@ self.addEventListener('fetch', (e) => {
   };
 }
 
+/** Identifiant de version affiché dans le menu : commit + date du build. */
+function buildId(): string {
+  let sha = process.env.GITHUB_SHA?.slice(0, 7);
+  if (!sha) {
+    try {
+      sha = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    } catch {
+      sha = 'dev';
+    }
+  }
+  return `${new Date().toISOString().slice(0, 10)} · ${sha}`;
+}
+
 // base './' : le build fonctionne sur GitHub Pages quel que soit le nom du dépôt.
 export default defineConfig({
   base: './',
+  define: { __BUILD_ID__: JSON.stringify(buildId()) },
   plugins: [serviceWorker()],
   build: { target: 'es2022', sourcemap: false },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },

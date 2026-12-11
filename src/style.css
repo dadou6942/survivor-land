@@ -129,6 +129,7 @@ canvas#game { position: fixed; inset: 0; display: block; }
   .wardrobe { gap: 10px; }
 }
 .howto { margin-top: 16px; font-size: 14px; color: #cdd7ea; }
+.version { margin: 12px 0 0; text-align: center; font-size: 11px; color: #8d9bb3; font-weight: 700; }
 .howto summary { cursor: pointer; font-weight: 800; margin-bottom: 8px; min-height: 32px; }
 .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
 .keys div { line-height: 1.9; }
@@ -391,13 +392,18 @@ kbd {
 #hud.touch .pill b { font-size: 17px; }
 #hud.touch .pill small { display: none; }
 #hud.touch .pill.zone { font-size: 14px; white-space: nowrap; }
-#hud.touch #h-banner { font-size: 20px; -webkit-text-stroke-width: 4px; }
-#hud.touch #h-tuto { font-size: 15px; max-width: min(520px, 56vw); }
+#hud.touch #h-banner { font-size: 17px; -webkit-text-stroke-width: 4px; }
+#hud.touch #h-tuto { font-size: 13px; line-height: 1.3; padding: 6px 12px; border-width: 2px; border-radius: 12px; max-width: min(400px, 44vw); }
+#hud.touch #h-tuto kbd { font-size: 11px; }
+#hud.touch .tuto-n { font-size: 11px; padding: 0 7px; }
 #hud.touch .hud-minimap { top: calc(var(--sat) + 8px); right: calc(var(--sar) + 8px); bottom: auto; width: var(--mm); height: var(--mm); border-radius: 14px; }
 #hud.touch .mm-hint { display: none; }
 #hud.touch #h-pausebtn { top: calc(var(--sat) + 8px); right: calc(var(--sar) + var(--mm) + 16px); width: 46px; height: 46px; }
-#hud.touch #h-killfeed { top: calc(var(--sat) + var(--mm) + 16px); right: calc(var(--sar) + 8px); width: min(300px, 38vw); gap: 4px; }
-#hud.touch .feed { font-size: 13px; padding: 3px 9px; }
+/* fil des éliminations à gauche, sous les compteurs : loin du pouce qui vise */
+#hud.touch #h-killfeed { top: calc(var(--sat) + 84px); left: calc(var(--sal) + 8px); right: auto; align-items: flex-start; width: min(220px, 26vw); gap: 3px; }
+#hud.touch .feed { font-size: 11px; padding: 2px 8px; border-radius: 8px; animation-name: slideInL; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hud.touch .feed .w { margin: 0 2px; }
+@keyframes slideInL { from { transform: translateX(-30px); opacity: 0; } to { transform: none; opacity: 1; } }
 #hud.touch .hud-bottom {
   left: calc(var(--sal) + 8px); right: calc(var(--sar) + 160px); width: auto; transform: none;
   bottom: calc(var(--sab) + 6px); gap: 5px;

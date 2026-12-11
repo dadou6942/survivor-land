@@ -6,7 +6,7 @@ import { WEAPONS, FISTS } from '../game/items';
 import { currentDef } from '../game/player';
 import { Camera } from './camera';
 import { Fx } from './fx';
-import { Ground, renderGround, renderMinimapBase } from './terrain';
+import { Ground, renderMinimapBase } from './terrain';
 import {
   drawBarrel, drawBush, drawCorpse, drawCrate, drawDoor, drawLoot, drawParachute, drawPlaneSprite, drawPlayer, drawRock,
   drawRoof, drawShadow, drawSupplyCrate, drawTreeCanopy, drawTreeTrunk, drawWallRect,
@@ -56,7 +56,7 @@ export class Renderer {
 
   constructor(private canvas: HTMLCanvasElement, private world: World) {
     this.ctx = canvas.getContext('2d')!;
-    this.ground = renderGround(world.map);
+    this.ground = new Ground(world.map);
     this.minimapBase = renderMinimapBase(world.map, this.ground);
     // Vignette pré-rendue en basse résolution (dégradé doux : l'étirement est invisible).
     this.vignette = document.createElement('canvas');
@@ -850,16 +850,11 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  /** Sol net à la résolution réelle de l'écran (tuiles), plafonnée en qualité basse. */
   private drawGround(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
-    const size = this.world.map.size;
-    const img = this.ground.canvas;
-    const k = img.width / size;
-    const x0 = Math.max(0, Math.floor(l));
-    const y0 = Math.max(0, Math.floor(t));
-    const x1 = Math.min(size, Math.ceil(r));
-    const y1 = Math.min(size, Math.ceil(b));
-    if (x1 <= x0 || y1 <= y0) return;
-    ctx.drawImage(img, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+    const px = this.cam.restZoom * this.dpr;
+    this.ground.setResolution(this.quality === 0 ? Math.min(1, px) : px);
+    this.ground.draw(ctx, l, t, r, b, this.quality === 0 ? 3 : 5);
   }
 
   /** Ligne de visée en pointillés (mobile) : rouge quand on tire. */

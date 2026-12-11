@@ -52,9 +52,13 @@ export class Game {
 
   // Qualité adaptative
   private quality: QualityLevel = 2;
-  private perfAcc = 0;
-  private perfN = 0;
+  private perfFrames: number[] = [];
   private perfT = 0;
+  /** Fenêtres ignorées (démarrage, changement de qualité : tuiles à repeindre, à-coups). */
+  private perfSkip = 1;
+  /** Fenêtres de 2 s consécutives très fluides (pour remonter la qualité). */
+  private perfGood = 0;
+  private perfUps = 0;
   private dpr = 1;
 
   constructor(private canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: GameSettings, handlers: GameHandlers) {
@@ -155,28 +159,50 @@ export class Game {
       case 'low': return 0;
       case 'medium': return 1;
       case 'high': return 2;
-      default: return this.input.isTouch ? 1 : 2;
+      // net d'emblée ; la qualité automatique baisse si l'appareil peine
+      default: return 2;
     }
   }
 
   private setQuality(q: QualityLevel): void {
     if (q === this.quality) return;
     this.quality = q;
+    this.perfSkip = 1;
     this.renderer.setQuality(q);
     this.resize();
   }
 
-  /** Qualité automatique : baisse d'un cran si la moyenne sur 2 s dépasse le budget. */
+  /**
+   * Qualité automatique : baisse d'un cran si la moyenne sur 2 s dépasse le budget,
+   * remonte (deux fois au plus par partie) après 6 s très fluides.
+   */
   private trackPerf(frameMs: number): void {
     if (settings.quality !== 'auto' || this.paused) return;
-    this.perfAcc += Math.min(frameMs, 120);
-    this.perfN++;
+    this.perfFrames.push(Math.min(frameMs, 120));
     this.perfT += frameMs;
     if (this.perfT < 2000) return;
-    const avg = this.perfAcc / this.perfN;
-    this.perfAcc = this.perfN = this.perfT = 0;
+    // moyenne sans les 10 % d'images les plus lentes : un à-coup isolé ne fait pas baisser la qualité
+    const f = this.perfFrames.sort((a, b) => a - b);
+    const kept = f.slice(0, Math.max(1, Math.floor(f.length * 0.9)));
+    const avg = kept.reduce((a, b) => a + b, 0) / kept.length;
+    this.perfFrames = [];
+    this.perfT = 0;
+    if (this.perfSkip > 0) {
+      this.perfSkip--;
+      return;
+    }
     const budget = settings.battery ? 40 : 24;
-    if (avg > budget && this.quality > 0) this.setQuality((this.quality - 1) as QualityLevel);
+    if (avg > budget && this.quality > 0) {
+      this.perfGood = 0;
+      this.setQuality((this.quality - 1) as QualityLevel);
+      return;
+    }
+    this.perfGood = !settings.battery && avg < 13 ? this.perfGood + 1 : 0;
+    if (this.perfGood >= 3 && this.quality < 2 && this.perfUps < 2) {
+      this.perfGood = 0;
+      this.perfUps++;
+      this.setQuality((this.quality + 1) as QualityLevel);
+    }
   }
 
   applySetting(k: keyof Settings): void {
@@ -195,7 +221,10 @@ export class Game {
         break;
       case 'aimMode': this.input.autoFire = settings.aimMode === 'auto'; break;
       case 'quality':
-        this.perfAcc = this.perfN = this.perfT = 0;
+        this.perfFrames = [];
+        this.perfT = 0;
+        this.perfGood = 0;
+        this.perfSkip = 1;
         this.setQuality(this.startQuality());
         break;
       default: break;

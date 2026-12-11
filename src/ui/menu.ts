@@ -85,7 +85,7 @@ export class Menu {
             <div><kbd>4</kbd> bandage · <kbd>5</kbd> kit · <kbd>6</kbd><kbd>7</kbd> boucliers · <kbd>8</kbd> boisson · <kbd>H</kbd> soin auto</div>
             <div><kbd>G</kbd> Grenade · <kbd>F</kbd> Fumigène · <kbd>T</kbd> Piège · <kbd>Espace</kbd> Sauter</div>
             <div><kbd>M</kbd> Carte · <kbd>Échap</kbd> Pause</div>
-            <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer · <b>E</b> ramasser une arme (le reste se ramasse en marchant dessus) · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
+            <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer, ou touchez brièvement pour tirer sur l'ennemi le plus proche · <b>E</b> ramasser une arme (le reste se ramasse en marchant dessus) · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
           </div>
         </details>
         <p class="version">Version ${__BUILD_ID__}</p>

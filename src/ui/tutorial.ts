@@ -43,7 +43,7 @@ const STEPS: Step[] = [
       touch
         ? auto
           ? 'Tir automatique activé : votre survivant tire seul sur l’ennemi le plus proche. Le pouce droit permet aussi de viser.'
-          : 'Pouce droit : visez. Poussez <b>jusqu’au cercle rouge</b> pour tirer.'
+          : 'Pouce droit : visez et poussez <b>jusqu’au cercle rouge</b> pour tirer · un toucher bref vise tout seul'
         : 'Visez avec la souris, <b>clic gauche</b> pour tirer, <kbd>R</kbd> pour recharger',
     ghost: 'right',
     done: (t) => t.shots > 0,

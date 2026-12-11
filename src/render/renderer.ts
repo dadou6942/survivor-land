@@ -38,6 +38,8 @@ export class Renderer {
   private time = 0;
   private roofAlpha = new Map<number, number>();
   private canopyAlpha = new Map<number, number>();
+  /** Joueurs dessinés cette image (avec leur opacité), pour les barres au-dessus des têtes. */
+  private overhead: { p: Player; alpha: number }[] = [];
   private hitMarker = 0;
   private killMarker = 0;
   private dmgFlash = 0;
@@ -304,6 +306,7 @@ export class Renderer {
     const drawn = world.players.filter((p) => p.state !== 'dead' && inView(p.x, p.y, 40));
     drawn.sort((a, b) => a.y - b.y);
     if (this.quality > 0) for (const p of drawn) this.footsteps(p);
+    this.overhead.length = 0;
     for (const p of drawn) this.drawOnePlayer(ctx, p, v);
 
     // Grenades
@@ -406,12 +409,13 @@ export class Renderer {
 
     this.drawDrops(ctx, inView);
     this.drawPlane(ctx);
-    if (view.aimLine && v.state === 'alive' && !view.spectating) this.drawAimLine(ctx, v, view.aimLine);
+    if (view.aimLine && v.state === 'alive' && !view.spectating) this.drawAimZone(ctx, v, view.aimLine);
     this.drawFx(ctx, inView);
     this.drawZone(ctx, L, T, R, B);
 
     // Espace écran
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawOverheads(ctx, v);
     this.drawScreenEffects(ctx, view);
   }
 
@@ -438,8 +442,9 @@ export class Renderer {
   private drawOnePlayer(ctx: CanvasRenderingContext2D, p: Player, viewer: Player): void {
     const isViewer = p === viewer;
     if (p.state === 'falling') {
-      drawPlayer(ctx, p, { alpha: 1, time: this.time, local: isViewer, showLabel: true });
+      drawPlayer(ctx, p, { alpha: 1, time: this.time, local: isViewer, showLabel: false });
       drawParachute(ctx, p, this.time);
+      this.overhead.push({ p, alpha: 1 });
       return;
     }
     if (p.state === 'plane') return;
@@ -464,7 +469,8 @@ export class Renderer {
       ctx.ellipse(p.x, p.y + 6, 18 + k * 10, 12 + k * 7, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
-    drawPlayer(ctx, p, { alpha, time: this.time, local: isViewer, showLabel: true });
+    drawPlayer(ctx, p, { alpha, time: this.time, local: isViewer, showLabel: false });
+    this.overhead.push({ p, alpha });
   }
 
   private drawTrap(ctx: CanvasRenderingContext2D, x: number, y: number, arming: boolean, alpha: number): void {
@@ -1009,24 +1015,179 @@ export class Renderer {
     this.ground.draw(ctx, l, t, r, b, this.quality === 0 ? 3 : 5);
   }
 
-  /** Ligne de visée en pointillés (mobile) : rouge quand on tire. */
-  private drawAimLine(ctx: CanvasRenderingContext2D, p: Player, aim: { angle: number; firing: boolean }): void {
+  /**
+   * Zone de visée au sol (mobile), à la manière des jeux d'arène : couloir pour les armes précises,
+   * cône pour les armes dispersées, secteur pour la mêlée. Elle s'arrête sur le premier obstacle.
+   */
+  private drawAimZone(ctx: CanvasRenderingContext2D, p: Player, aim: { angle: number; firing: boolean }): void {
     const def = currentDef(p);
-    const len = def.melee ? def.range + 10 : Math.min(def.range, 560);
     const c = Math.cos(aim.angle);
     const s = Math.sin(aim.angle);
+    const rgb = aim.firing ? '255,86,72' : '255,255,255';
     ctx.save();
-    ctx.lineCap = 'round';
-    ctx.setLineDash([10, 12]);
-    ctx.lineDashOffset = -this.time * 40;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = aim.firing ? 'rgba(255,80,70,0.75)' : 'rgba(255,255,255,0.55)';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2;
+    ctx.fillStyle = `rgba(${rgb},${aim.firing ? 0.28 : 0.22})`;
+    ctx.strokeStyle = `rgba(${rgb},0.8)`;
+    if (def.melee) {
+      const half = ((def.arc || 90) * Math.PI) / 360;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, def.range + 12, aim.angle - half, aim.angle + half);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    const start = 24;
+    const range = def.range;
+    const hit = this.world.map.raycast(p.x + c * start, p.y + s * start, p.x + c * range, p.y + s * range);
+    const len = hit ? start + (range - start) * hit.t : range;
+    const half = (def.spread * Math.PI) / 360;
     ctx.beginPath();
-    ctx.moveTo(p.x + c * 30, p.y + s * 30);
-    ctx.lineTo(p.x + c * len, p.y + s * len);
+    if (def.pellets > 1 || def.spread >= 8) {
+      // cône : la dispersion réelle de l'arme
+      const a = Math.max(half, 0.06);
+      ctx.moveTo(p.x + c * start, p.y + s * start);
+      ctx.arc(p.x, p.y, len, aim.angle - a, aim.angle + a);
+      ctx.closePath();
+    } else {
+      // couloir de la largeur d'un personnage
+      const hw = 11;
+      const nx = -s * hw;
+      const ny = c * hw;
+      const ex = p.x + c * len;
+      const ey = p.y + s * len;
+      ctx.moveTo(p.x + c * start + nx, p.y + s * start + ny);
+      ctx.lineTo(ex + nx, ey + ny);
+      ctx.arc(ex, ey, hw, aim.angle + Math.PI / 2, aim.angle - Math.PI / 2, true);
+      ctx.lineTo(p.x + c * start - nx, p.y + s * start - ny);
+      ctx.arc(p.x + c * start, p.y + s * start, hw, aim.angle - Math.PI / 2, aim.angle + Math.PI / 2, true);
+      ctx.closePath();
+    }
+    ctx.fill();
     ctx.stroke();
-    ctx.setLineDash([]);
+    const ex = p.x + c * len;
+    const ey = p.y + s * len;
+    if (def.explode) {
+      // rayon d'explosion de la roquette au point d'impact
+      ctx.setLineDash([8, 7]);
+      ctx.beginPath();
+      ctx.arc(ex, ey, def.explode, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (hit) {
+      // obstacle sur la trajectoire : petite croix à l'endroit où les balles s'arrêtent
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - 6, ey - 6);
+      ctx.lineTo(ex + 6, ey + 6);
+      ctx.moveTo(ex + 6, ey - 6);
+      ctx.lineTo(ex - 6, ey + 6);
+      ctx.stroke();
+    }
     ctx.restore();
+  }
+
+  /**
+   * Au-dessus de chaque personnage visible, à taille fixe à l'écran : nom, bouclier et vie
+   * (vert pour soi, rouge pour les autres), et les munitions du chargeur sous sa propre barre.
+   */
+  private drawOverheads(ctx: CanvasRenderingContext2D, v: Player): void {
+    const { cam } = this;
+    const z = cam.zoom;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    for (const { p, alpha } of this.overhead) {
+      const self = p === v;
+      if (!self && this.hiddenFromViewer(p, v)) continue;
+      const sx = cam.worldToScreenX(p.x);
+      const sy = cam.worldToScreenY(p.y);
+      if (sx < -60 || sx > cam.w + 60 || sy < -40 || sy > cam.h + 80) continue;
+      ctx.globalAlpha = alpha;
+      let y = sy - (p.radius + 8) * z - 2;
+      if (p.state === 'falling') {
+        if (!self) this.overheadName(ctx, p.name, sx, y - 22 * z);
+        continue;
+      }
+      const bw = self ? 56 : 50;
+      const x = Math.round(sx - bw / 2);
+      // munitions (soi uniquement)
+      const item = p.slots[p.sel];
+      const wdef = item ? WEAPONS[item.kind] : null;
+      if (self && item && wdef && !wdef.melee && wdef.mag > 0) {
+        const h = 5;
+        y -= h;
+        ctx.fillStyle = 'rgba(14,18,28,0.8)';
+        ctx.fillRect(x - 1, y - 1, bw + 2, h + 2);
+        if (p.reloadT > 0) {
+          const k = 1 - p.reloadT / wdef.reload;
+          ctx.fillStyle = 'rgba(255,255,255,0.75)';
+          ctx.fillRect(x, y, bw * k, h);
+        } else if (wdef.mag <= 12) {
+          const gap = 1.5;
+          const sw = (bw - gap * (wdef.mag - 1)) / wdef.mag;
+          for (let i = 0; i < wdef.mag; i++) {
+            ctx.fillStyle = i < item.mag ? '#ffb21e' : 'rgba(255,255,255,0.12)';
+            ctx.fillRect(x + i * (sw + gap), y, sw, h);
+          }
+        } else {
+          ctx.fillStyle = '#ffb21e';
+          ctx.fillRect(x, y, (bw * item.mag) / wdef.mag, h);
+        }
+        y -= 3;
+      }
+      // vie
+      const hh = 8;
+      y -= hh;
+      ctx.fillStyle = 'rgba(14,18,28,0.85)';
+      ctx.fillRect(x - 1.5, y - 1.5, bw + 3, hh + 3);
+      ctx.fillStyle = 'rgba(255,255,255,0.1)';
+      ctx.fillRect(x, y, bw, hh);
+      ctx.fillStyle = self ? (p.hp > 30 ? '#55dd6b' : '#ffcf3a') : '#ff4b4b';
+      ctx.fillRect(x, y, (bw * Math.max(0, p.hp)) / CFG.MAX_HP, hh);
+      // bouclier, juste au-dessus
+      if (p.shield > 0) {
+        const sh = 4;
+        y -= sh + 1.5;
+        ctx.fillStyle = 'rgba(14,18,28,0.85)';
+        ctx.fillRect(x - 1.5, y - 1.5, bw + 3, sh + 2);
+        ctx.fillStyle = '#58b4ff';
+        ctx.fillRect(x, y, (bw * p.shield) / CFG.MAX_SHIELD, sh);
+      }
+      if (!self) this.overheadName(ctx, p.name, sx, y - 5);
+    }
+    ctx.restore();
+  }
+
+  private overheadName(ctx: CanvasRenderingContext2D, name: string, x: number, y: number): void {
+    ctx.font = '800 13px system-ui, sans-serif';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(10,14,22,0.8)';
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeText(name, x, y);
+    ctx.fillText(name, x, y);
+  }
+
+  /** Vrai si un adversaire est caché sous un toit ou un feuillage (et ne se trahit pas en tirant). */
+  private hiddenFromViewer(p: Player, v: Player): boolean {
+    if (p.state !== 'alive') return false;
+    for (const b of this.world.map.buildings) {
+      if (!this.insideBuilding(b, p)) continue;
+      return (this.roofAlpha.get(b.id) ?? 1) > 0.5;
+    }
+    const close = Math.hypot(p.x - v.x, p.y - v.y) < 150 || this.world.time - p.lastShotAt < 1.2;
+    if (close) return false;
+    for (const o of this.visTrees) {
+      if (Math.hypot(o.x - p.x, o.y - 4 - p.y) < 34 && (this.canopyAlpha.get(o.id) ?? 1) > 0.6) return true;
+    }
+    return false;
   }
 
   /** Dernier joueur affiché (utile à l'interface). */

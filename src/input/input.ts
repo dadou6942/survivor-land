@@ -30,6 +30,8 @@ export class InputManager {
   aimLine: { angle: number; firing: boolean } | null = null;
   /** Tir automatique sur mobile quand le joystick droit est relâché. */
   autoFire = false;
+  /** Tir rapide (toucher bref du joystick droit) : fin de la fenêtre, dernier temps de recharge lu, fin de rafale. */
+  private quick = { until: 0, cd: 0, burstEnd: 0 };
   /**
    * Recherche de cible pour l'aide à la visée : ennemi visible dans un cône autour de `angle`
    * (ou n'importe où à portée si `angle` est null).
@@ -144,6 +146,8 @@ export class InputManager {
 
     let fire = this.mouseDown;
     this.aimLine = null;
+    const now = performance.now() / 1000;
+    if (this.touch?.consumeTap()) this.quick = { until: now + 0.5, cd: p.cooldown, burstEnd: 0 };
     if (this.touch?.enabled) {
       const mv = this.touch.moveVec;
       if (Math.hypot(mv.x, mv.y) > 0.08) {
@@ -163,6 +167,25 @@ export class InputManager {
         this.aimLine = { angle: ang, firing: fire };
       } else if (this.mouseActive && !this.touchMode) {
         this.aimWithMouse(p, cam);
+      } else if (now < this.quick.until) {
+        // tir rapide : vise l'ennemi visible le plus proche (sinon tout droit) et tire une fois,
+        // ou une courte rafale avec une arme automatique
+        const t = this.assist?.(p, null, 0);
+        if (t) {
+          this.touchAim = Math.atan2(t.y - p.y, t.x - p.x);
+          inp.aimDist = Math.hypot(t.x - p.x, t.y - p.y);
+        }
+        inp.aim = this.touchAim;
+        const def = currentDef(p);
+        // un tir vient de partir si le temps de recharge entre deux coups est remonté
+        if (p.cooldown > this.quick.cd + 1e-3 && this.quick.burstEnd === 0) {
+          if (def.auto) this.quick.burstEnd = now + 0.22;
+          else this.quick.until = 0;
+        }
+        this.quick.cd = p.cooldown;
+        if (this.quick.burstEnd > 0 && now > this.quick.burstEnd) this.quick.until = 0;
+        fire = now < this.quick.until && !p.using && (def.auto ? true : !p.fireLatch);
+        this.aimLine = { angle: this.touchAim, firing: true };
       } else {
         fire = false;
         const auto = this.autoFire ? this.assist?.(p, null, 0) : null;

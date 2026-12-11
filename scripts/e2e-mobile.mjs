@@ -163,6 +163,16 @@ try {
   });
   await page.tap('.slot[data-i="1"]');
   log(await waitFor(page, () => window.__game.world.human.sel === 1, null, 2000), 'toucher un emplacement change d’arme');
+
+  // Tir rapide : un toucher bref du pouce droit tire une fois
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const z = document.querySelector('.touch-zone.right');
+    const ev = (type) => new PointerEvent(type, { pointerId: 13, pointerType: 'touch', clientX: 640, clientY: 200, bubbles: true, cancelable: true });
+    z.dispatchEvent(ev('pointerdown'));
+    setTimeout(() => z.dispatchEvent(ev('pointerup')), 60);
+  });
+  log(await waitFor(page, () => window.__game.world.human.slots[1].mag === 11, null, 2000), 'toucher bref : tir rapide');
   await page.tap('.item[data-k="bandage"]');
   log(await waitFor(page, () => window.__game.world.human.using?.kind === 'bandage', null, 2000), 'toucher un soin l’utilise');
 

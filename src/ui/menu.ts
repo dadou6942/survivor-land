@@ -3,6 +3,9 @@ import { createPlayer } from '../game/player';
 import { makeWeapon } from '../game/items';
 import { drawPlayer } from '../render/draw';
 import type { GameSettings } from '../game/game';
+import { renderOptions } from './options';
+import { loadStats } from './stats';
+import { formatTime } from '../util/math';
 
 const STORAGE_KEY = 'survivor-land:profile';
 
@@ -59,6 +62,11 @@ export class Menu {
             <button class="btn primary big" id="m-play">JOUER</button>
           </div>
         </div>
+        <div class="menu-actions">
+          <button class="btn small" id="m-options" type="button">⚙ Options</button>
+          <button class="btn small" id="m-stats" type="button">🏆 Statistiques</button>
+          <button class="btn small" id="m-full" type="button">⛶ Plein écran</button>
+        </div>
         <details class="howto" open>
           <summary>Comment jouer</summary>
           <div class="keys">
@@ -69,7 +77,7 @@ export class Menu {
             <div><kbd>4</kbd> bandage · <kbd>5</kbd> kit · <kbd>6</kbd><kbd>7</kbd> boucliers · <kbd>H</kbd> soin auto</div>
             <div><kbd>G</kbd> Grenade · <kbd>T</kbd> Piège · <kbd>Espace</kbd> Sauter</div>
             <div><kbd>M</kbd> Carte · <kbd>Échap</kbd> Pause</div>
-            <div class="touch-help">Mobile : joystick gauche = bouger, joystick droit = viser et tirer</div>
+            <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer · <b>E</b> ramasser · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
           </div>
         </details>
       </div>`;
@@ -87,11 +95,69 @@ export class Menu {
       this.onPlay({ name: this.profile.name.trim() || 'Survivant', skin: this.profile.skin, cloth: this.profile.cloth });
     };
     root.querySelector('#m-play')!.addEventListener('click', play);
+    root.querySelector('#m-options')!.addEventListener('click', () => this.openOptions());
+    root.querySelector('#m-stats')!.addEventListener('click', () => this.openStats());
+    const full = root.querySelector('#m-full') as HTMLButtonElement;
+    if (!document.fullscreenEnabled) full.style.display = 'none';
+    full.addEventListener('click', () => {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+      else enterFullscreen();
+    });
     name.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') play();
     });
     this.dummy.slots[0] = makeWeapon('ar', 2);
     this.dummy.slots[0]!.mag = 30;
+  }
+
+  /** Fenêtre modale générique (fermée par le bouton ou un clic sur le fond). */
+  private modal(title: string, fill: (body: HTMLElement) => void): void {
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = `<div class="panel wide" role="dialog" aria-modal="true" aria-label="${title}"><h2>${title}</h2><div class="m-body" style="width:100%"></div><button class="btn primary" type="button">Fermer</button></div>`;
+    fill(m.querySelector('.m-body') as HTMLElement);
+    const close = (): void => m.remove();
+    m.querySelector('.panel > .btn')!.addEventListener('click', close);
+    m.addEventListener('click', (e) => {
+      if (e.target === m) close();
+    });
+    this.root.appendChild(m);
+    (m.querySelector('.panel > .btn') as HTMLButtonElement).focus({ preventScroll: true });
+  }
+
+  private openOptions(): void {
+    this.modal('Options', (body) => renderOptions(body, { inGame: false, touch: matchMedia('(pointer: coarse)').matches, onTutorial: () => undefined }));
+  }
+
+  private openStats(): void {
+    const s = loadStats();
+    this.modal('Statistiques', (body) => {
+      if (!s.games) {
+        body.innerHTML = '<p class="empty-note">Aucune partie terminée pour l’instant. À vous de jouer !</p>';
+        return;
+      }
+      const pct = Math.round((s.wins / s.games) * 100);
+      body.innerHTML = `
+        <div class="stat-grid">
+          <div><b>${s.games}</b><small>Parties</small></div>
+          <div><b>${s.wins}</b><small>Victoires (${pct} %)</small></div>
+          <div><b>${s.top5}</b><small>Top 5</small></div>
+          <div><b>${s.kills}</b><small>Éliminations</small></div>
+          <div><b>${(s.kills / s.games).toFixed(1)}</b><small>Élim. / partie</small></div>
+          <div><b>${Math.round(s.damage)}</b><small>Dégâts infligés</small></div>
+        </div>
+        <h3>Records</h3>
+        <div class="stat-grid">
+          <div><b>#${s.bestRank}</b><small>Meilleur classement</small></div>
+          <div><b>${s.bestKills}</b><small>Éliminations</small></div>
+          <div><b>${s.bestDamage}</b><small>Dégâts</small></div>
+          <div><b>${formatTime(s.bestTime)}</b><small>Survie</small></div>
+        </div>
+        <h3>Dernières parties</h3>
+        <table class="history"><thead><tr><th>Rang</th><th>Élim.</th><th>Dégâts</th><th>Survie</th></tr></thead><tbody>
+        ${s.history.map((h) => `<tr><td class="${h.win ? 'win' : ''}">${h.win ? '🏆 ' : ''}#${h.rank}/${h.total}</td><td>${h.kills}</td><td>${h.damage}</td><td>${formatTime(h.time)}</td></tr>`).join('')}
+        </tbody></table>`;
+    });
   }
 
   private bindSwatches(sel: string, current: string, set: (c: string) => void): void {
@@ -118,6 +184,7 @@ export class Menu {
 
   show(): void {
     this.root.style.display = 'block';
+    this.root.querySelectorAll('.modal').forEach((m) => m.remove());
     const loop = (t: number): void => {
       this.draw(t / 1000);
       this.raf = requestAnimationFrame(loop);
@@ -154,4 +221,16 @@ export class Menu {
     drawPlayer(ctx, this.dummy, { alpha: 1, time: t, local: false, showLabel: false });
     ctx.restore();
   }
+}
+
+/** Plein écran + verrouillage en paysage quand le navigateur le permet (Android). */
+export function enterFullscreen(): void {
+  const el = document.documentElement;
+  if (!document.fullscreenEnabled || document.fullscreenElement) return;
+  el.requestFullscreen({ navigationUI: 'hide' })
+    .then(() => {
+      const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      return o?.lock?.('landscape');
+    })
+    .catch(() => undefined);
 }

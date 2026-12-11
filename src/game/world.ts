@@ -19,6 +19,10 @@ export interface WorldOptions {
   humanName?: string;
   skin?: string;
   cloth?: string;
+  /** Accessoire (chapeau…) du joueur humain. */
+  hat?: string;
+  /** Niveau des bots. */
+  difficulty?: 'easy' | 'normal' | 'hard';
 }
 
 export interface Plane {
@@ -53,11 +57,15 @@ export class World {
   brains: BotBrain[] = [];
   /** Nombre de bots ayant choisi chaque bâtiment comme point de chute. */
   dropCount = new Map<number, number>();
+  /** Nombre de bots visant chaque village (évite les hécatombes à l'atterrissage). */
+  townDrops = new Map<number, number>();
+  readonly difficulty: 'easy' | 'normal' | 'hard';
 
   private nextId = 1;
 
   constructor(opts: WorldOptions) {
     this.rng = new Rng(opts.seed ^ 0x9e3779b9);
+    this.difficulty = opts.difficulty ?? 'normal';
     this.map = new GameMap(opts.seed);
     this.spawnLoot();
     const count = opts.playerCount ?? CFG.PLAYER_COUNT;
@@ -155,7 +163,10 @@ export class World {
   update(dt: number): void {
     this.time += dt;
     this.updatePlane(dt);
-    this.zone.update(dt, (e) => this.emit(e));
+    // Fin de partie : la tempête accélère quand il ne reste qu'une poignée de survivants
+    const alive = this.aliveCount();
+    const zoneSpeed = this.plane.active ? 1 : alive <= 3 ? 1.6 : alive <= 6 ? 1.25 : 1;
+    this.zone.update(dt * zoneSpeed, (e) => this.emit(e));
     for (const b of this.brains) b.update(dt);
     for (const p of this.players) {
       if (p.state === 'alive') {

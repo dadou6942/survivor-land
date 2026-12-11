@@ -21,6 +21,8 @@ const VIEW = 720;
 export class BotBrain {
   readonly skill: number;
   private reaction: number;
+  /** Multiplicateur d'erreur de visée selon la difficulté. */
+  private aimMul: number;
   private ideal: number;
 
   private thinkT: number;
@@ -66,8 +68,11 @@ export class BotBrain {
 
   constructor(private p: Player, private w: World, private rng: Rng) {
     // distribution triangulaire : beaucoup de bots moyens, quelques bons et quelques novices
-    this.skill = clamp(0.2 + (rng.next() + rng.next()) * 0.4, 0.2, 1);
-    this.reaction = 0.62 - 0.4 * this.skill;
+    const base = clamp(0.2 + (rng.next() + rng.next()) * 0.4, 0.2, 1);
+    const diff = w.difficulty;
+    this.skill = diff === 'easy' ? base * 0.6 : diff === 'hard' ? clamp(base + 0.22, 0.35, 1) : base;
+    this.aimMul = diff === 'easy' ? 1.45 : diff === 'hard' ? 0.8 : 1;
+    this.reaction = (0.62 - 0.4 * this.skill) * (diff === 'easy' ? 1.4 : 1);
     this.ideal = rng.range(0.8, 1.25);
     this.thinkT = rng.range(0, 0.3);
     this.strafeDir = rng.chance(0.5) ? 1 : -1;
@@ -132,11 +137,19 @@ export class BotBrain {
       if (perp > 1000) continue;
       cands.push({ b, score: b.lootPoints.length + rng.range(0, 3) - perp / 400 });
     }
-    // Au plus 2 bots par bâtiment pour éviter les mêlées générales à l'atterrissage.
-    const free = cands.filter((c) => (w.dropCount.get(c.b.id) ?? 0) < 2);
+    // Au plus 2 bots par bâtiment et 4 par village pour éviter les mêlées générales à l'atterrissage.
+    const townOf = (b: Building): number =>
+      w.map.towns.findIndex((t) => Math.hypot(t.x - (b.x + b.w / 2), t.y - (b.y + b.h / 2)) < t.r + 80);
+    const free = cands.filter((c) => {
+      if ((w.dropCount.get(c.b.id) ?? 0) >= 2) return false;
+      const t = townOf(c.b);
+      return t < 0 || (w.townDrops.get(t) ?? 0) < 4;
+    });
     if (free.length && rng.chance(0.75)) {
       const b = free[Math.floor(rng.next() * free.length)].b;
       w.dropCount.set(b.id, (w.dropCount.get(b.id) ?? 0) + 1);
+      const t = townOf(b);
+      if (t >= 0) w.townDrops.set(t, (w.townDrops.get(t) ?? 0) + 1);
       this.jumpTarget = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
     } else {
       const pt = w.map.randomLandPoint(rng, 300);
@@ -620,7 +633,7 @@ export class BotBrain {
     if (this.aimErrT <= 0) {
       const d = Math.hypot(x - p.x, y - p.y);
       const sigma = 0.17 - 0.09 * this.skill + d * 0.00011 * (1.3 - this.skill);
-      this.aimErr = this.rng.gauss() * sigma * 0.55;
+      this.aimErr = this.rng.gauss() * sigma * 0.55 * this.aimMul;
       this.aimErrT = 0.3 + this.rng.next() * 0.25;
     }
     const want = Math.atan2(y - p.y, x - p.x) + this.aimErr;

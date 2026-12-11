@@ -1,6 +1,6 @@
 import type { Building, Obstacle } from '../game/map';
 import type { Player } from '../game/types';
-import { CONSUMABLES, LootItem, RARITY_COLORS, WEAPONS, WeaponKind, lootColor, FISTS } from '../game/items';
+import { CONSUMABLES, LootItem, RARITY_COLORS, RARITY_SHORT, WEAPONS, WeaponKind, lootColor, FISTS } from '../game/items';
 import { easeOutCubic, lerp } from '../util/math';
 
 const OUTLINE = 'rgba(20,20,28,0.78)';
@@ -508,13 +508,37 @@ export function drawTreeTrunk(ctx: CanvasRenderingContext2D, o: Obstacle): void 
   ctx.fill();
 }
 
+const SPRITE_SCALE = 2;
+const treeSprites = new Map<number, HTMLCanvasElement>();
+const bushSprites = new Map<number, HTMLCanvasElement>();
+
+/** Sprite pré-rendu : une seule copie d'image par frame au lieu d'une dizaine de tracés. */
+function sprite(cache: Map<number, HTMLCanvasElement>, key: number, half: number, paint: (g: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+  let c = cache.get(key);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = c.height = Math.ceil(half * 2 * SPRITE_SCALE);
+    const g = c.getContext('2d')!;
+    g.scale(SPRITE_SCALE, SPRITE_SCALE);
+    g.translate(half, half);
+    paint(g);
+    cache.set(key, c);
+  }
+  return c;
+}
+
 export function drawTreeCanopy(ctx: CanvasRenderingContext2D, o: Obstacle, time: number, alpha: number): void {
   const w = wobble(o, time);
-  ctx.save();
+  const v = o.id % 5;
+  const half = 52;
+  const img = sprite(treeSprites, v, half, (g) => paintCanopy(g, 0, 0, 38 + v * 1.6));
   ctx.globalAlpha = alpha;
-  const cx = o.x + w;
-  const cy = o.y - 4;
-  const R = 38 + (o.id % 5) * 1.6;
+  ctx.drawImage(img, o.x + w - half, o.y - 4 - half, half * 2, half * 2);
+  ctx.globalAlpha = 1;
+}
+
+function paintCanopy(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number): void {
+  ctx.save();
   const blobs = [
     [0, 0, 1], [-0.55, -0.1, 0.62], [0.5, -0.25, 0.6], [0.1, 0.55, 0.6], [-0.1, -0.58, 0.55],
   ];
@@ -542,8 +566,16 @@ export function drawTreeCanopy(ctx: CanvasRenderingContext2D, o: Obstacle, time:
 }
 
 export function drawBush(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number): void {
-  ctx.save();
+  const key = Math.round(r / 2) * 2;
+  const half = key * 1.12 + 3;
+  const img = sprite(bushSprites, key, half, (g) => paintBush(g, 0, 0, key));
   ctx.globalAlpha = alpha;
+  ctx.drawImage(img, x - half, y - half, half * 2, half * 2);
+  ctx.globalAlpha = 1;
+}
+
+function paintBush(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.save();
   ctx.fillStyle = '#3e9a45';
   ctx.strokeStyle = 'rgba(15,50,25,0.8)';
   ctx.lineWidth = 2.4;
@@ -645,14 +677,16 @@ function glowSprite(color: string): HTMLCanvasElement {
   return c;
 }
 
-export function drawLoot(ctx: CanvasRenderingContext2D, item: LootItem, x: number, y: number, time: number, highlight: boolean): void {
+export function drawLoot(ctx: CanvasRenderingContext2D, item: LootItem, x: number, y: number, time: number, highlight: boolean, glow = true): void {
   const color = lootColor(item);
   const pulse = 0.55 + 0.25 * Math.sin(time * 3 + x * 0.05);
   ctx.save();
   ctx.translate(x, y);
-  ctx.globalAlpha = pulse + (highlight ? 0.2 : 0);
-  ctx.drawImage(glowSprite(color), -30, -30, 60, 60);
-  ctx.globalAlpha = 1;
+  if (glow || highlight) {
+    ctx.globalAlpha = pulse + (highlight ? 0.2 : 0);
+    ctx.drawImage(glowSprite(color), -30, -30, 60, 60);
+    ctx.globalAlpha = 1;
+  }
   const bob = Math.sin(time * 2.4 + x) * 1.2;
   ctx.translate(0, bob);
   ctx.fillStyle = 'rgba(18,22,30,0.82)';
@@ -678,10 +712,19 @@ function drawLootIcon(ctx: CanvasRenderingContext2D, item: LootItem): void {
       ctx.translate(-d.length / 2, 0);
       drawWeaponShape(ctx, item.weapon.kind);
       ctx.restore();
+      // pastille de rareté avec sa lettre (lisible sans distinguer les couleurs)
       ctx.fillStyle = RARITY_COLORS[item.weapon.rarity];
       ctx.beginPath();
-      ctx.arc(11, -11, 3.2, 0, Math.PI * 2);
+      ctx.arc(13, -13, 7, 0, Math.PI * 2);
       ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#10131a';
+      ctx.font = '900 8px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(RARITY_SHORT[item.weapon.rarity], 13, -12.6);
+      ctx.textBaseline = 'alphabetic';
       break;
     }
     case 'ammo': {

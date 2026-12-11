@@ -7,6 +7,8 @@ export type Rarity = 0 | 1 | 2 | 3 | 4;
 
 export const RARITY_NAMES = ['Commun', 'Peu commun', 'Rare', 'Épique', 'Légendaire'] as const;
 export const RARITY_COLORS = ['#a9b0b7', '#4cd964', '#3b9bff', '#b05cff', '#ff9f1a'] as const;
+/** Lettre de rareté : la rareté ne repose pas uniquement sur la couleur. */
+export const RARITY_SHORT = ['C', 'PC', 'R', 'É', 'L'] as const;
 /** Multiplicateur de dégâts par rareté. */
 export const RARITY_DMG = [1, 1.12, 1.25, 1.4, 1.6] as const;
 

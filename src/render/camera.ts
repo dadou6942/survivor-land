@@ -13,15 +13,25 @@ export class Camera {
   shakeY = 0;
   private zoomFactor = 1;
   private targetZoomFactor = 1;
+  /** Vue rapprochée sur les écrans tactiles (téléphones). */
+  touch = false;
+  /** Réglage de zoom du joueur. */
+  userZoom = 1;
+  /** Intensité des secousses (réduite par l'option « effets réduits »). */
+  shakeMul = 1;
 
   resize(w: number, h: number): void {
     this.w = w;
     this.h = h;
   }
 
-  /** Zoom de base selon la taille de l'écran : ~820 unités visibles sur le petit côté. */
+  /**
+   * Zoom de base selon la taille de l'écran : ~820 unités visibles sur le petit côté,
+   * ~560 sur téléphone pour que les personnages restent lisibles sous le doigt.
+   */
   private baseZoom(): number {
-    return clamp(Math.min(this.w, this.h) / 820, 0.55, 1.6);
+    const span = this.touch ? 560 : 820;
+    return clamp(Math.min(this.w, this.h) / span, 0.5, 1.6) * this.userZoom;
   }
 
   setZoomFactor(f: number): void {
@@ -46,7 +56,7 @@ export class Camera {
     this.zoomFactor = damp(this.zoomFactor, this.targetZoomFactor, 3, dt);
     this.zoom = this.baseZoom() * this.zoomFactor;
     this.trauma = Math.max(0, this.trauma - dt * 1.8);
-    const s = this.trauma * this.trauma;
+    const s = this.trauma * this.trauma * this.shakeMul;
     this.shakeX = (Math.random() * 2 - 1) * 16 * s;
     this.shakeY = (Math.random() * 2 - 1) * 16 * s;
   }

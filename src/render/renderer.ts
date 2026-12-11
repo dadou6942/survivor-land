@@ -22,7 +22,12 @@ export interface RenderView {
   lookY: number;
   /** Le joueur spectateur n'a pas de crosshair. */
   spectating: boolean;
+  /** Ligne de visée tactile. */
+  aimLine: { angle: number; firing: boolean } | null;
 }
+
+/** 0 = basse, 1 = moyenne, 2 = haute. */
+export type QualityLevel = 0 | 1 | 2;
 
 export class Renderer {
   readonly cam = new Camera();
@@ -40,6 +45,12 @@ export class Renderer {
   private stormFlash = 0;
   private lastViewer: Player | null = null;
 
+  /** Niveau de détail du rendu. */
+  quality: QualityLevel = 2;
+  /** Atténuation des flashs (option « effets réduits »). */
+  fxMul = 1;
+  private vignette: HTMLCanvasElement;
+
   private visWalls: Obstacle[] = [];
   private visLow: Obstacle[] = [];
   private visTrees: Obstacle[] = [];
@@ -48,6 +59,20 @@ export class Renderer {
     this.ctx = canvas.getContext('2d')!;
     this.ground = renderGround(world.map);
     this.minimapBase = renderMinimapBase(world.map, this.ground);
+    // Vignette pré-rendue en basse résolution (dégradé doux : l'étirement est invisible).
+    this.vignette = document.createElement('canvas');
+    this.vignette.width = this.vignette.height = 128;
+    const g = this.vignette.getContext('2d')!;
+    const grad = g.createRadialGradient(64, 64, 26, 64, 64, 92);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(1, 'rgba(255,255,255,1)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+  }
+
+  setQuality(q: QualityLevel): void {
+    this.quality = q;
+    this.fx.max = q === 0 ? 320 : q === 1 ? 700 : 1400;
   }
 
   resize(w: number, h: number, dpr: number): void {
@@ -195,9 +220,9 @@ export class Renderer {
     const B = cam.bottom + 60;
     const inView = (x: number, y: number, pad = 0): boolean => x > L - pad && x < R + pad && y > T - pad && y < B + pad;
 
-    // Sol
-    ctx.drawImage(this.ground.canvas, 0, 0, world.map.size, world.map.size);
-    this.drawWater(ctx, inView);
+    // Sol : seule la portion visible de l'image est copiée
+    this.drawGround(ctx, L, T, R, B);
+    if (this.quality > 0) this.drawWater(ctx, inView);
 
     // Collecte des obstacles visibles
     this.visWalls.length = 0;
@@ -212,7 +237,7 @@ export class Renderer {
     // Butin
     const near = world.nearestLoot(v.x, v.y, CFG.PICKUP_RANGE);
     for (const l of world.loot) {
-      if (inView(l.x, l.y, 30)) drawLoot(ctx, l.item, l.x, l.y, this.time, l === near && v.state === 'alive');
+      if (inView(l.x, l.y, 30)) drawLoot(ctx, l.item, l.x, l.y, this.time, l === near && v.state === 'alive', this.quality > 0);
     }
 
     // Pièges
@@ -248,7 +273,7 @@ export class Renderer {
     // Joueurs (triés par y pour un recouvrement naturel)
     const drawn = world.players.filter((p) => p.state !== 'dead' && inView(p.x, p.y, 40));
     drawn.sort((a, b) => a.y - b.y);
-    for (const p of drawn) this.footsteps(p);
+    if (this.quality > 0) for (const p of drawn) this.footsteps(p);
     for (const p of drawn) this.drawOnePlayer(ctx, p, v);
 
     // Grenades
@@ -326,6 +351,7 @@ export class Renderer {
     }
 
     this.drawPlane(ctx);
+    if (view.aimLine && v.state === 'alive' && !view.spectating) this.drawAimLine(ctx, v, view.aimLine);
     this.drawFx(ctx, inView);
     this.drawZone(ctx, L, T, R, B);
 
@@ -517,12 +543,20 @@ export class Renderer {
   /** Tempête : voile violet hors du cercle sûr, bord animé et prochain cercle annoncé. */
   private drawZone(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
     const z = this.world.zone;
+    const far = (x: number, y: number): number => Math.hypot(x - z.x, y - z.y);
+    const allInside = Math.max(far(l, t), far(r, t), far(l, b), far(r, b)) < z.r;
+    // cercle entièrement hors de la vue : rien à dessiner de son bord
+    const cx = Math.max(l, Math.min(z.x, r));
+    const cy = Math.max(t, Math.min(z.y, b));
+    const edgeVisible = !allInside && Math.hypot(cx - z.x, cy - z.y) < z.r + 10;
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(l - 100, t - 100, r - l + 200, b - t + 200);
-    ctx.arc(z.x, z.y, Math.max(0.01, z.r), 0, Math.PI * 2, true);
-    ctx.fillStyle = 'rgba(122,32,176,0.36)';
-    ctx.fill('evenodd');
+    if (!allInside) {
+      ctx.beginPath();
+      ctx.rect(l - 100, t - 100, r - l + 200, b - t + 200);
+      if (edgeVisible) ctx.arc(z.x, z.y, Math.max(0.01, z.r), 0, Math.PI * 2, true);
+      ctx.fillStyle = 'rgba(122,32,176,0.36)';
+      ctx.fill('evenodd');
+    }
     ctx.lineWidth = 7;
     ctx.strokeStyle = 'rgba(205,120,255,0.85)';
     ctx.beginPath();
@@ -561,20 +595,8 @@ export class Renderer {
     // Vignette de dégâts / vie faible
     const low = v.state === 'alive' && v.hp < 30 ? (0.25 + 0.15 * Math.sin(this.time * 6)) * (1 - v.hp / 30) : 0;
     const a = Math.min(0.75, this.dmgFlash * 0.6 + low);
-    if (a > 0.01) {
-      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
-      g.addColorStop(0, 'rgba(220,20,40,0)');
-      g.addColorStop(1, `rgba(220,20,40,${a})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }
-    if (this.stormFlash > 0.01) {
-      const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
-      g.addColorStop(0, 'rgba(170,60,230,0)');
-      g.addColorStop(1, `rgba(170,60,230,${this.stormFlash * 0.45})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }
+    if (a > 0.01) this.drawVignette(ctx, w, h, 'rgb(220,20,40)', a * this.fxMul);
+    if (this.stormFlash > 0.01) this.drawVignette(ctx, w, h, 'rgb(170,60,230)', this.stormFlash * 0.45 * this.fxMul);
 
     if (view.cursor && !view.spectating && v.state === 'alive') this.drawCrosshair(ctx, view.cursor.x, view.cursor.y, v);
   }
@@ -648,6 +670,57 @@ export class Renderer {
         ctx.stroke();
       }
     }
+    ctx.restore();
+  }
+
+  /** Vignette colorée : le masque pré-rendu est teinté par composition. */
+  private tint: HTMLCanvasElement | null = null;
+  private drawVignette(ctx: CanvasRenderingContext2D, w: number, h: number, color: string, alpha: number): void {
+    if (!this.tint) {
+      this.tint = document.createElement('canvas');
+      this.tint.width = this.tint.height = 128;
+    }
+    const g = this.tint.getContext('2d')!;
+    g.globalCompositeOperation = 'copy';
+    g.drawImage(this.vignette, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color;
+    g.fillRect(0, 0, 128, 128);
+    g.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = Math.min(1, alpha);
+    ctx.drawImage(this.tint, 0, 0, w, h);
+    ctx.globalAlpha = 1;
+  }
+
+  private drawGround(ctx: CanvasRenderingContext2D, l: number, t: number, r: number, b: number): void {
+    const size = this.world.map.size;
+    const img = this.ground.canvas;
+    const k = img.width / size;
+    const x0 = Math.max(0, Math.floor(l));
+    const y0 = Math.max(0, Math.floor(t));
+    const x1 = Math.min(size, Math.ceil(r));
+    const y1 = Math.min(size, Math.ceil(b));
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.drawImage(img, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+  }
+
+  /** Ligne de visée en pointillés (mobile) : rouge quand on tire. */
+  private drawAimLine(ctx: CanvasRenderingContext2D, p: Player, aim: { angle: number; firing: boolean }): void {
+    const def = currentDef(p);
+    const len = def.melee ? def.range + 10 : Math.min(def.range, 560);
+    const c = Math.cos(aim.angle);
+    const s = Math.sin(aim.angle);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.setLineDash([10, 12]);
+    ctx.lineDashOffset = -this.time * 40;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = aim.firing ? 'rgba(255,80,70,0.75)' : 'rgba(255,255,255,0.55)';
+    ctx.beginPath();
+    ctx.moveTo(p.x + c * 30, p.y + s * 30);
+    ctx.lineTo(p.x + c * len, p.y + s * len);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
   }
 

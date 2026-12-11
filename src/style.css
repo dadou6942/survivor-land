@@ -117,6 +117,17 @@ canvas#game { position: fixed; inset: 0; display: block; }
 .chip small { font-weight: 700; opacity: 0.8; }
 .menu-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
 .unlock-hint { font-size: 12px; color: #aab6cc; text-align: center; margin-top: 4px; }
+#m-preview { cursor: pointer; }
+.wardrobe { display: flex; gap: 16px; align-items: flex-start; width: 100%; text-align: left; }
+.w-preview { width: 170px; height: 170px; flex: none; }
+.w-lists { flex: 1; min-width: 0; }
+.w-lists h3:first-child { margin-top: 0; }
+.w-lists .unlock-hint { text-align: left; margin-top: 12px; }
+.w-lists .unlock-hint.flash { color: var(--accent); font-weight: 800; }
+@media (max-width: 560px), (max-height: 420px) {
+  .w-preview { width: 110px; height: 110px; }
+  .wardrobe { gap: 10px; }
+}
 .howto { margin-top: 16px; font-size: 14px; color: #cdd7ea; }
 .howto summary { cursor: pointer; font-weight: 800; margin-bottom: 8px; min-height: 32px; }
 .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
@@ -144,6 +155,16 @@ kbd {
 }
 .modal .panel { margin: auto 0; width: min(640px, 100%); }
 .modal h2 { margin: 0; }
+/* le bouton Fermer reste visible même quand la fenêtre défile (petits écrans en paysage) */
+.modal .panel > .btn { position: sticky; bottom: calc(var(--sab) + 2px); z-index: 1; box-shadow: 0 4px 0 var(--ink), 0 0 0 6px var(--panel-solid); }
+@media (max-height: 420px) {
+  .modal .panel h2 { font-size: 22px; }
+  .modal .panel { gap: 10px; }
+  .modal .panel { padding-top: 12px; padding-bottom: 12px; }
+  .modal .panel .wardrobe h3 { margin: 4px 0 2px; }
+  .wardrobe .chips { margin-top: 4px; }
+  .w-lists .unlock-hint { margin-top: 6px; }
+}
 
 /* Réglages */
 .options { display: flex; flex-direction: column; gap: 12px; width: 100%; text-align: left; }
@@ -242,7 +263,7 @@ kbd {
 .hud-bottom {
   position: absolute; z-index: 3; left: 50%; bottom: calc(var(--sab) + 12px); transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 8px;
-  width: min(760px, calc(100vw - 280px));
+  width: min(800px, calc(100vw - 280px));
 }
 #h-prompt {
   min-height: 34px; padding: 6px 16px; background: var(--panel); border: 3px solid var(--ink); border-radius: 12px;
@@ -264,14 +285,14 @@ kbd {
 .bar.hp span { line-height: 14px; }
 .armor { position: absolute; right: -4px; top: -2px; transform: translateX(100%); font-size: 13px; font-weight: 800; color: #cfe3ff; white-space: nowrap; }
 
-.hotbar { display: flex; gap: 7px; align-items: stretch; flex-wrap: nowrap; justify-content: center; }
+.hotbar { display: flex; gap: 5px; align-items: stretch; flex-wrap: nowrap; justify-content: center; }
 .slot, .item {
   position: relative; pointer-events: auto !important; cursor: pointer; touch-action: none;
   background: var(--panel); border: 3px solid var(--ink); border-radius: 12px; flex: none;
 }
-.slot { width: 108px; height: 64px; border-color: var(--rar, var(--ink)); box-shadow: 0 0 0 2px var(--ink); }
+.slot { width: 96px; height: 64px; border-color: var(--rar, var(--ink)); box-shadow: 0 0 0 2px var(--ink); }
 .slot.sel { background: rgba(255, 217, 61, 0.22); transform: translateY(-5px); box-shadow: 0 0 0 2px var(--ink), 0 0 14px var(--rar, #fff); }
-.slot canvas { position: absolute; left: 4px; top: 4px; width: 96px; height: 40px; }
+.slot canvas { position: absolute; left: 4px; top: 4px; width: 84px; height: 35px; }
 .slot .ammo { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; font-weight: 800; font-size: 13px; color: #e8eefc; white-space: nowrap; }
 .slot .rar {
   position: absolute; right: 3px; top: 2px; z-index: 1; font: 900 11px var(--font); color: var(--ink);
@@ -282,7 +303,7 @@ kbd {
   position: absolute; left: 4px; top: 2px; z-index: 1; font: 900 11px var(--font); color: var(--ink);
   background: #e9eef6; border-radius: 5px; padding: 0 5px;
 }
-.item { width: 46px; height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.item { width: 42px; height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .item .ico { font-size: 22px; line-height: 1; margin-top: 8px; }
 .item .cnt { font-weight: 800; font-size: 13px; }
 .item.empty { opacity: 0.38; }
@@ -353,7 +374,7 @@ kbd {
 .tbtn.reload { right: calc(var(--sar) + 94px); bottom: calc(var(--sab) + 18px); }
 .tbtn.heal { right: calc(var(--sar) + 22px); bottom: calc(var(--sab) + 94px); color: #7dffa8; }
 .tbtn.grenade { right: calc(var(--sar) + 94px); bottom: calc(var(--sab) + 84px); color: #b7e06a; }
-.tbtn.swap { right: calc(var(--sar) + 22px); bottom: calc(var(--sab) + 160px); }
+.tbtn.smoke { right: calc(var(--sar) + 22px); bottom: calc(var(--sab) + 160px); color: #dfe5ea; }
 .tbtn.trap { right: calc(var(--sar) + 94px); bottom: calc(var(--sab) + 150px); color: #f1c27d; }
 .tbtn.jump {
   width: 170px; height: 60px; border-radius: 30px; right: 50%; transform: translateX(50%); bottom: calc(var(--sab) + 120px);
@@ -395,7 +416,7 @@ kbd {
 #hud.touch .item { width: 46px; height: 52px; }
 #hud.touch .item .ico { font-size: 19px; margin-top: 2px; }
 #hud.touch .item .cnt { font-size: 14px; }
-#hud.touch .item[data-k='grenade'], #hud.touch .item[data-k='trap'], #hud.touch .res-sep, #hud.touch .reserve { display: none; }
+#hud.touch .item[data-k='grenade'], #hud.touch .item[data-k='smoke'], #hud.touch .item[data-k='trap'], #hud.touch .res-sep, #hud.touch .reserve { display: none; }
 #hud.touch .stats div { min-width: 80px; padding: 6px 10px; }
 
 /* Petits écrans en paysage */
@@ -414,10 +435,13 @@ kbd {
 .reduce-fx *, .reduce-fx *::before, .reduce-fx *::after { animation: none !important; transition: none !important; }
 
 /* Écrans d'ordinateur étroits */
-@media (max-width: 1150px) {
+@media (max-width: 1400px) {
   #hud:not(.touch) .reserve, #hud:not(.touch) .res-sep { display: none; }
-  #hud:not(.touch) .slot { width: 92px; }
-  #hud:not(.touch) .slot canvas { width: 84px; }
+}
+@media (max-width: 1150px) {
+  #hud:not(.touch) .slot { width: 86px; }
+  #hud:not(.touch) .slot canvas { width: 76px; }
+  #hud:not(.touch) .item { width: 38px; }
   #hud:not(.touch) .hud-bottom { width: calc(100vw - 260px); }
   #hud:not(.touch) .hud-minimap { width: min(190px, 26vmin); height: min(190px, 26vmin); }
 }

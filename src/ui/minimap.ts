@@ -27,6 +27,30 @@ export function drawMinimap(canvas: HTMLCanvasElement, world: World, base: HTMLC
 
   drawZoneAndPlane(ctx, world, k, opts.big, time);
 
+  // Frappes aériennes et ravitaillements
+  for (const st of world.director.strikes) {
+    ctx.fillStyle = `rgba(255,60,50,${st.warn > 0 ? 0.35 + 0.25 * Math.sin(time * 10) : 0.5})`;
+    ctx.beginPath();
+    ctx.arc(st.x * k, st.y * k, Math.max(4, st.r * k), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const s = opts.big ? 11 : 7;
+  for (const d of world.director.drops) {
+    const x = d.x * k;
+    const y = d.y * k;
+    ctx.fillStyle = '#2f6fd6';
+    ctx.strokeStyle = '#ffd93d';
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    ctx.strokeRect(x - s / 2, y - s / 2, s, s);
+    if (d.fall > 0) {
+      ctx.strokeStyle = `rgba(255,217,61,${0.8 - 0.8 * ((time * 1.5) % 1)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, s + ((time * 1.5) % 1) * 12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
   // Joueur
   if (viewer.state !== 'dead') {
     const x = viewer.x * k;

@@ -35,12 +35,13 @@ function shoot(w: World, p: Player): void {
   const def = WEAPONS[item.kind];
   item.mag--;
   p.cooldown = 1 / def.rate;
-  p.muzzleT = 0.07;
+  p.muzzleT = def.silent ? 0 : 0.07;
   p.recoilT = 0.12;
-  p.lastShotAt = w.time;
+  if (!def.silent) p.lastShotAt = w.time;
   const dmg = weaponDamage(item);
   const spread = rad(def.spread);
-  const color = item.kind === 'sniper' ? '#a8ecff' : item.kind === 'shotgun' ? '#ffb869' : '#ffe9a0';
+  const color = item.kind === 'sniper' ? '#a8ecff' : item.kind === 'shotgun' ? '#ffb869' : item.kind === 'crossbow' ? '#d9b27a' : '#ffe9a0';
+  const look = item.kind === 'rocket' ? 'rocket' : item.kind === 'crossbow' ? 'bolt' : 'bullet';
   for (let i = 0; i < def.pellets; i++) {
     const a = p.angle + (w.rng.next() - 0.5) * spread;
     const speed = def.speed * w.rng.range(0.96, 1.04);
@@ -54,7 +55,8 @@ function shoot(w: World, p: Player): void {
       id: w.id(), owner: p, x: bx, y: by, px: bx, py: by,
       vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
       dmg, range: def.range * w.rng.range(0.94, 1.0), weapon: def.name, color, alive: true,
-      width: item.kind === 'sniper' ? 3.2 : item.kind === 'shotgun' ? 1.6 : 2.2,
+      width: item.kind === 'sniper' ? 3.2 : item.kind === 'shotgun' ? 1.6 : item.kind === 'crossbow' ? 3 : 2.2,
+      explode: def.explode, look,
     });
   }
   w.emit({ type: 'shot', p, x: p.x, y: p.y, angle: p.angle, kick: def.kick, melee: false, weapon: def.name });
@@ -162,7 +164,19 @@ export function updateBullets(w: World, dt: number): void {
       b.x = nx;
       b.y = ny;
       b.range -= travel;
-      if (b.range <= 0.01) b.alive = false;
+      if (b.range <= 0.01) {
+        b.alive = false;
+        if (b.explode) explode(w, b.owner, b.x, b.y, b.explode, b.dmg, b.weapon);
+      }
+      continue;
+    }
+    if (b.explode) {
+      // roquette : explose au premier contact
+      const t = Math.min(tPl, tObs);
+      const hx = b.x + (nx - b.x) * t - (b.vx / speed) * 6;
+      const hy = b.y + (ny - b.y) * t - (b.vy / speed) * 6;
+      b.alive = false;
+      explode(w, b.owner, hx, hy, b.explode, b.dmg, b.weapon);
       continue;
     }
     if (tPl <= tObs && hitP) {
@@ -191,9 +205,10 @@ export function updateBullets(w: World, dt: number): void {
 
 // ───────────────────────── Grenades ─────────────────────────
 
-export function throwGrenade(w: World, p: Player): void {
-  if (p.items.grenade <= 0) return;
-  p.items.grenade--;
+export function throwGrenade(w: World, p: Player, kind: 'frag' | 'smoke' = 'frag'): void {
+  const key = kind === 'frag' ? 'grenade' : 'smoke';
+  if (p.items[key] <= 0) return;
+  p.items[key]--;
   const dist = clamp(p.input.aimDist, 90, CFG.GRENADE_MAX_THROW);
   let tx = p.x + Math.cos(p.angle) * dist;
   let ty = p.y + Math.sin(p.angle) * dist;
@@ -206,7 +221,7 @@ export function throwGrenade(w: World, p: Player): void {
   const flightDur = 0.25 + Math.hypot(tx - p.x, ty - p.y) / 650;
   w.grenades.push({
     id: w.id(), owner: p, x: p.x, y: p.y, sx: p.x, sy: p.y, tx, ty,
-    flight: 0, flightDur, fuse: CFG.GRENADE_FUSE, alive: true,
+    flight: 0, flightDur, fuse: kind === 'frag' ? CFG.GRENADE_FUSE : flightDur + 0.15, alive: true, kind,
   });
   p.swingT = 0.2;
   p.cooldown = Math.max(p.cooldown, 0.35);
@@ -223,22 +238,32 @@ export function updateGrenades(w: World, dt: number): void {
     g.fuse -= dt;
     if (g.fuse <= 0) {
       g.alive = false;
-      explode(w, g.owner, g.x, g.y);
+      if (g.kind === 'smoke') w.smokes.push({ id: w.id(), x: g.x, y: g.y, r: 30, t: 0, life: CFG.SMOKE_TIME });
+      else explode(w, g.owner, g.x, g.y);
     }
   }
   w.grenades = w.grenades.filter((g) => g.alive);
+  // Nuages de fumée : gonflent, durent puis se dissipent
+  for (const s of w.smokes) {
+    s.t += dt;
+    s.r = CFG.SMOKE_RADIUS * Math.min(1, 0.25 + s.t / 1.2);
+  }
+  w.smokes = w.smokes.filter((s) => s.t < s.life);
 }
 
-function explode(w: World, owner: Player, x: number, y: number): void {
-  const R = CFG.GRENADE_RADIUS;
+/** Explosion : dégâts dégressifs, souffle, destruction du décor léger. */
+export function explode(
+  w: World, owner: Player | null, x: number, y: number,
+  R: number = CFG.GRENADE_RADIUS, damage: number = CFG.GRENADE_DAMAGE, weapon = 'Grenade',
+): void {
   w.emit({ type: 'explosion', x, y, radius: R });
   for (const t of w.players) {
     if (t.state !== 'alive') continue;
     const d = Math.hypot(t.x - x, t.y - y);
     if (d > R + t.radius) continue;
     if (w.map.raycast(x, y, t.x, t.y, (o) => o.kind === 'wall' || o.kind === 'rock')) continue;
-    const dmg = CFG.GRENADE_DAMAGE * (1 - 0.75 * clamp(d / R, 0, 1));
-    w.damagePlayer(t, dmg, owner, 'Grenade', t.x, t.y);
+    const dmg = damage * (1 - 0.75 * clamp(d / R, 0, 1));
+    w.damagePlayer(t, dmg, owner, weapon, t.x, t.y);
     const k = 260 * (1 - d / (R + t.radius));
     t.vx += ((t.x - x) / (d || 1)) * k;
     t.vy += ((t.y - y) / (d || 1)) * k;

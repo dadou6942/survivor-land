@@ -2,8 +2,8 @@
 export interface TouchActions {
   pickup(): void;
   reload(): void;
-  swap(): void;
   grenade(): void;
+  smoke(): void;
   trap(): void;
   heal(): void;
   jump(): void;
@@ -139,7 +139,7 @@ export class TouchControls {
     mk('reload', '↻', 'Recharger', actions.reload);
     mk('heal', '✚', 'Se soigner', actions.heal, true);
     mk('grenade', '●', 'Grenade', actions.grenade, true);
-    mk('swap', '⇄', 'Arme suivante', actions.swap);
+    mk('smoke', '☁', 'Fumigène', actions.smoke, true);
     mk('trap', '✸', 'Piège', actions.trap, true);
     mk('jump', 'SAUTER', 'Sauter de l\'avion', actions.jump);
     this.btn.jump.style.display = 'none';
@@ -166,19 +166,18 @@ export class TouchControls {
   }
 
   /** Met à jour l'état des boutons (une seule écriture DOM si rien ne change). */
-  setState(s: { pickup: boolean; jump: boolean; airborne: boolean; heals: number; grenades: number; traps: number }): void {
-    const sig = `${s.pickup}|${s.jump}|${s.airborne}|${s.heals}|${s.grenades}|${s.traps}`;
+  setState(s: { pickup: boolean; jump: boolean; airborne: boolean; heals: number; grenades: number; smokes: number; traps: number }): void {
+    const sig = `${s.pickup}|${s.jump}|${s.airborne}|${s.heals}|${s.grenades}|${s.smokes}|${s.traps}`;
     if (sig === this.sig) return;
     this.sig = sig;
     this.btn.pickup.classList.toggle('ready', s.pickup);
     this.btn.jump.style.display = s.jump ? 'block' : 'none';
-    for (const k of ['pickup', 'reload', 'heal', 'grenade', 'swap', 'trap']) this.btn[k].style.visibility = s.airborne ? 'hidden' : 'visible';
-    this.badges.heal.textContent = s.heals ? String(s.heals) : '';
-    this.badges.grenade.textContent = s.grenades ? String(s.grenades) : '';
-    this.badges.trap.textContent = s.traps ? String(s.traps) : '';
-    this.btn.heal.classList.toggle('off', s.heals === 0);
-    this.btn.grenade.classList.toggle('off', s.grenades === 0);
-    this.btn.trap.classList.toggle('off', s.traps === 0);
+    for (const k of ['pickup', 'reload', 'heal', 'grenade', 'smoke', 'trap']) this.btn[k].style.visibility = s.airborne ? 'hidden' : 'visible';
+    const counts: Record<string, number> = { heal: s.heals, grenade: s.grenades, smoke: s.smokes, trap: s.traps };
+    for (const [k, n] of Object.entries(counts)) {
+      this.badges[k].textContent = n ? String(n) : '';
+      this.btn[k].classList.toggle('off', n === 0);
+    }
   }
 
   highlight(key: string | null): void {

@@ -43,8 +43,14 @@ export interface HudStatus {
   touch: boolean;
 }
 
-const CONSUMABLE_KEYS: Record<ConsumableKind, string> = { bandage: '4', medkit: '5', shieldS: '6', shieldL: '7', grenade: 'G', trap: 'T' };
-const CONSUMABLE_ORDER: ConsumableKind[] = ['bandage', 'medkit', 'shieldS', 'shieldL', 'grenade', 'trap'];
+const NO_KILLER: Record<string, string> = {
+  Tempête: 'a été emporté par la tempête',
+  'Frappe aérienne': 'a été soufflé par une frappe aérienne',
+  Ravitaillement: 'a été écrasé par un ravitaillement',
+};
+
+const CONSUMABLE_KEYS: Record<ConsumableKind, string> = { bandage: '4', medkit: '5', shieldS: '6', shieldL: '7', soda: '8', grenade: 'G', smoke: 'F', trap: 'T' };
+const CONSUMABLE_ORDER: ConsumableKind[] = ['bandage', 'medkit', 'shieldS', 'shieldL', 'soda', 'grenade', 'smoke', 'trap'];
 
 /** Interface en jeu (DOM). Toutes les écritures sont conditionnées pour éviter les recalculs de mise en page. */
 export class Hud {
@@ -300,7 +306,7 @@ export class Hud {
     el.className = `feed${mine ? ' mine' : ''}${died ? ' died' : ''}`;
     el.innerHTML = killer
       ? `<b>${esc(killer)}</b> <span class="w">${esc(weapon)}</span> <b>${esc(victim)}</b>`
-      : `<b>${esc(victim)}</b> <span class="w">${esc(weapon === 'Tempête' ? 'a été emporté par la tempête' : 'est éliminé')}</span>`;
+      : `<b>${esc(victim)}</b> <span class="w">${esc(NO_KILLER[weapon] ?? 'est éliminé')}</span>`;
     this.el['h-killfeed'].prepend(el);
     this.feedItems.push({ el, t: 6 });
     this.trimFeed();

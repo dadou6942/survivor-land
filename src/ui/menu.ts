@@ -5,6 +5,7 @@ import { drawPlayer } from '../render/draw';
 import type { GameSettings } from '../game/game';
 import { renderOptions } from './options';
 import { loadStats } from './stats';
+import { Cosmetic, HATS, OUTFITS, isUnlocked } from '../game/cosmetics';
 import { formatTime } from '../util/math';
 
 const STORAGE_KEY = 'survivor-land:profile';
@@ -13,6 +14,8 @@ interface Profile {
   name: string;
   skin: string;
   cloth: string;
+  hat: string;
+  outfit: string;
 }
 
 function loadProfile(): Profile {
@@ -24,12 +27,14 @@ function loadProfile(): Profile {
         name: typeof p.name === 'string' ? p.name.slice(0, 14) : '',
         skin: SKIN_COLORS.includes(p.skin ?? '') ? p.skin! : SKIN_COLORS[0],
         cloth: CLOTH_COLORS.includes(p.cloth ?? '') ? p.cloth! : CLOTH_COLORS[5],
+        hat: HATS.some((h) => h.id === p.hat) ? p.hat! : 'none',
+        outfit: OUTFITS.some((o) => o.id === p.outfit) ? p.outfit! : 'plain',
       };
     }
   } catch {
     /* stockage indisponible */
   }
-  return { name: '', skin: SKIN_COLORS[0], cloth: CLOTH_COLORS[5] };
+  return { name: '', skin: SKIN_COLORS[0], cloth: CLOTH_COLORS[5], hat: 'none', outfit: 'plain' };
 }
 
 /** Écran d'accueil : pseudo, apparence et démarrage. */
@@ -37,7 +42,8 @@ export class Menu {
   private profile = loadProfile();
   private raf = 0;
   private preview: HTMLCanvasElement;
-  private dummy = createPlayer(7, '', false, this.profile.skin, this.profile.cloth);
+  private wardrobe: HTMLCanvasElement | null = null;
+  private dummy = createPlayer(7, '', false, this.profile.skin, this.profile.cloth, this.profile.hat, this.profile.outfit);
 
   constructor(private root: HTMLElement, private onPlay: (s: GameSettings) => void) {
     root.innerHTML = `
@@ -47,7 +53,8 @@ export class Menu {
         <p class="tagline">Atterrissez. Fouillez. Survivez. Soyez le dernier debout.</p>
         <div class="menu-grid">
           <div class="menu-left">
-            <canvas id="m-preview" width="260" height="260"></canvas>
+            <canvas id="m-preview" width="260" height="260" title="Garde-robe"></canvas>
+            <button class="btn small" id="m-wardrobe" type="button">🎩 Garde-robe</button>
           </div>
           <div class="menu-right">
             <label class="field">Pseudo
@@ -74,8 +81,8 @@ export class Menu {
             <div><b>Souris</b> Viser · <b>Clic</b> Tirer</div>
             <div><kbd>E</kbd> Ramasser · <kbd>R</kbd> Recharger</div>
             <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / molette : changer d'arme</div>
-            <div><kbd>4</kbd> bandage · <kbd>5</kbd> kit · <kbd>6</kbd><kbd>7</kbd> boucliers · <kbd>H</kbd> soin auto</div>
-            <div><kbd>G</kbd> Grenade · <kbd>T</kbd> Piège · <kbd>Espace</kbd> Sauter</div>
+            <div><kbd>4</kbd> bandage · <kbd>5</kbd> kit · <kbd>6</kbd><kbd>7</kbd> boucliers · <kbd>8</kbd> boisson · <kbd>H</kbd> soin auto</div>
+            <div><kbd>G</kbd> Grenade · <kbd>F</kbd> Fumigène · <kbd>T</kbd> Piège · <kbd>Espace</kbd> Sauter</div>
             <div><kbd>M</kbd> Carte · <kbd>Échap</kbd> Pause</div>
             <div class="touch-help">Mobile (en paysage) : pouce gauche = bouger · pouce droit = viser, poussez jusqu'au cercle rouge pour tirer · <b>E</b> ramasser · <b>✚</b> soin auto · touchez la mini-carte pour l'agrandir · <b>❚❚</b> pause. Le tir automatique se règle dans les Options.</div>
           </div>
@@ -92,10 +99,15 @@ export class Menu {
     this.bindSwatches('#m-cloth', this.profile.cloth, (c) => (this.profile.cloth = this.dummy.cloth = c));
     const play = (): void => {
       this.save();
-      this.onPlay({ name: this.profile.name.trim() || 'Survivant', skin: this.profile.skin, cloth: this.profile.cloth });
+      this.onPlay({
+        name: this.profile.name.trim() || 'Survivant', skin: this.profile.skin, cloth: this.profile.cloth,
+        hat: this.profile.hat, outfit: this.profile.outfit,
+      });
     };
     root.querySelector('#m-play')!.addEventListener('click', play);
     root.querySelector('#m-options')!.addEventListener('click', () => this.openOptions());
+    root.querySelector('#m-wardrobe')!.addEventListener('click', () => this.openWardrobe());
+    this.preview.addEventListener('click', () => this.openWardrobe());
     root.querySelector('#m-stats')!.addEventListener('click', () => this.openStats());
     const full = root.querySelector('#m-full') as HTMLButtonElement;
     if (!document.fullscreenEnabled) full.style.display = 'none';
@@ -111,12 +123,15 @@ export class Menu {
   }
 
   /** Fenêtre modale générique (fermée par le bouton ou un clic sur le fond). */
-  private modal(title: string, fill: (body: HTMLElement) => void): void {
+  private modal(title: string, fill: (body: HTMLElement) => void, onClose?: () => void): void {
     const m = document.createElement('div');
     m.className = 'modal';
     m.innerHTML = `<div class="panel wide" role="dialog" aria-modal="true" aria-label="${title}"><h2>${title}</h2><div class="m-body" style="width:100%"></div><button class="btn primary" type="button">Fermer</button></div>`;
     fill(m.querySelector('.m-body') as HTMLElement);
-    const close = (): void => m.remove();
+    const close = (): void => {
+      m.remove();
+      onClose?.();
+    };
     m.querySelector('.panel > .btn')!.addEventListener('click', close);
     m.addEventListener('click', (e) => {
       if (e.target === m) close();
@@ -160,6 +175,80 @@ export class Menu {
     });
   }
 
+  /** Statistiques utiles aux déblocages. */
+  private unlockStats(): { games: number; wins: number; top5: number; kills: number; bestKills: number } {
+    const st = loadStats();
+    return { games: st.games, wins: st.wins, top5: st.top5, kills: st.kills, bestKills: st.bestKills };
+  }
+
+  /** Un accessoire choisi puis reverrouillé (statistiques effacées) revient à la valeur par défaut. */
+  private checkCosmetics(): void {
+    const us = this.unlockStats();
+    const fix = (list: Cosmetic[], key: 'hat' | 'outfit'): void => {
+      const cur = list.find((c) => c.id === this.profile[key]);
+      if (!cur || !isUnlocked(cur, us)) this.profile[key] = list[0].id;
+      this.dummy[key] = this.profile[key];
+    };
+    fix(HATS, 'hat');
+    fix(OUTFITS, 'outfit');
+  }
+
+  /** Garde-robe : chapeaux et motifs, les verrouillés indiquent comment les obtenir. */
+  private openWardrobe(): void {
+    this.modal(
+      'Garde-robe',
+      (body) => {
+        body.innerHTML = `
+          <div class="wardrobe">
+            <canvas class="w-preview" width="260" height="260"></canvas>
+            <div class="w-lists">
+              <h3>Chapeau</h3><div class="chips" id="w-hat"></div>
+              <h3>Motif</h3><div class="chips" id="w-outfit"></div>
+              <p class="unlock-hint" id="w-count"></p>
+            </div>
+          </div>`;
+        this.wardrobe = body.querySelector('.w-preview');
+        this.renderChips(body);
+      },
+      () => (this.wardrobe = null),
+    );
+  }
+
+  private renderChips(body: HTMLElement): void {
+    this.checkCosmetics();
+    const us = this.unlockStats();
+    const fill = (sel: string, list: Cosmetic[], key: 'hat' | 'outfit'): void => {
+      const box = body.querySelector(sel) as HTMLElement;
+      box.innerHTML = list
+        .map((c) => {
+          const open = isUnlocked(c, us);
+          const on = c.id === this.profile[key];
+          return `<button type="button" class="chip${on ? ' on' : ''}${open ? '' : ' locked'}" data-id="${c.id}" aria-pressed="${on}"${open ? '' : ` aria-disabled="true" title="${c.hint}"`}>${open ? c.name : `🔒 ${c.name}`}</button>`;
+        })
+        .join('');
+      box.querySelectorAll<HTMLButtonElement>('.chip').forEach((b) =>
+        b.addEventListener('click', () => {
+          if (b.classList.contains('locked')) {
+            const c = list.find((x) => x.id === b.dataset.id)!;
+            const hint = body.querySelector('#w-count') as HTMLElement;
+            hint.textContent = `🔒 ${c.name} : ${c.hint!.charAt(0).toLowerCase()}${c.hint!.slice(1)} pour le débloquer.`;
+            hint.classList.add('flash');
+            return;
+          }
+          this.profile[key] = b.dataset.id!;
+          this.save();
+          this.renderChips(body);
+        }),
+      );
+    };
+    fill('#w-hat', HATS, 'hat');
+    fill('#w-outfit', OUTFITS, 'outfit');
+    const all = [...HATS, ...OUTFITS];
+    const open = all.filter((c) => isUnlocked(c, us)).length;
+    (body.querySelector('#w-count') as HTMLElement).textContent =
+      open === all.length ? 'Tout est débloqué, bravo !' : `${open}/${all.length} débloqués · touchez un 🔒 pour savoir comment l’obtenir`;
+  }
+
   private bindSwatches(sel: string, current: string, set: (c: string) => void): void {
     const box = this.root.querySelector(sel)!;
     const buttons = Array.from(box.querySelectorAll<HTMLButtonElement>('.sw'));
@@ -185,6 +274,8 @@ export class Menu {
   show(): void {
     this.root.style.display = 'block';
     this.root.querySelectorAll('.modal').forEach((m) => m.remove());
+    this.wardrobe = null;
+    this.checkCosmetics();
     const loop = (t: number): void => {
       this.draw(t / 1000);
       this.raf = requestAnimationFrame(loop);
@@ -198,7 +289,12 @@ export class Menu {
   }
 
   private draw(t: number): void {
-    const ctx = this.preview.getContext('2d')!;
+    this.drawTo(this.preview, t);
+    if (this.wardrobe) this.drawTo(this.wardrobe, t);
+  }
+
+  private drawTo(canvas: HTMLCanvasElement, t: number): void {
+    const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, 260, 260);
     const g = ctx.createRadialGradient(130, 130, 10, 130, 130, 125);
     g.addColorStop(0, '#9be06f');

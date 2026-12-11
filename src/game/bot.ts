@@ -186,6 +186,7 @@ export class BotBrain {
       const eb = w.map.buildingAt(e.x, e.y);
       if (eb && eb !== here && d > 260 && !(shotRecently && d < 600)) continue;
       if (!w.map.hasLineOfSight(p.x, p.y, e.x, e.y)) continue;
+      if (d > 110 && (w.inSmoke(e.x, e.y) || w.smokeBlocks(p.x, p.y, e.x, e.y)) && !(shotRecently && d < 300)) continue;
       const score = d * (e === this.target ? 0.7 : 1) * (e.isBot ? 1.0 : 0.85);
       if (score < bestScore) {
         bestScore = score;
@@ -212,7 +213,14 @@ export class BotBrain {
     if (!this.targetVisible) this.pickLoot();
     else this.lootTarget = null;
 
-    // Caisse à casser
+    // Caisse à casser (un ravitaillement proche passe avant tout)
+    if (!this.targetVisible && this.armed() && p.hp > 40) {
+      const supply = w.director.nearestCrate(p.x, p.y, 900);
+      if (supply) {
+        this.crate = supply;
+        this.lootTarget = null;
+      }
+    }
     if (!this.targetVisible && !this.lootTarget && !this.crate) this.pickCrate();
     if (this.crate && !this.crate.alive) this.crate = null;
   }
@@ -244,7 +252,8 @@ export class BotBrain {
         if (!has) score = 0.01;
         // préférence de portée
         score *= 1 - Math.min(0.6, Math.abs(dist - d.ideal * this.ideal) / 1400);
-        if (dist < 90 && d.kind === 'sniper') score *= 0.3;
+        if (dist < 90 && (d.kind === 'sniper' || d.kind === 'crossbow')) score *= 0.3;
+        if (dist < 190 && d.explode) score *= 0.05;
       } else if (dist > 90) score *= dist > 200 ? 0.15 : 0.5;
       else score *= 2.2;
       if (score > best) {
@@ -319,6 +328,8 @@ export class BotBrain {
           case 'shieldL': return have < 2 ? 28 : 10;
           case 'shieldS': return have < 4 ? 20 : 8;
           case 'grenade': return have < 4 ? 20 : 8;
+          case 'soda': return have < 2 ? 16 : 4;
+          case 'smoke': return have < 2 ? 10 : 2;
           default: return have < 2 ? 8 : 2;
         }
       }
@@ -360,6 +371,18 @@ export class BotBrain {
     const needRun = outside || dSafe > safeR - 70;
     // pas de panique si loin d'être touché et que la zone n'a pas commencé à bouger
     const urgent = outside || (z.shrinking && dSafe > safeR - 30);
+
+    // 1 bis. Frappe aérienne : on file hors de la zone rouge
+    const strike = w.director.dangerAt(p.x, p.y);
+    if (strike) {
+      const dx = p.x - strike.x;
+      const dy = p.y - strike.y;
+      const d = Math.hypot(dx, dy) || 1;
+      inp.moveX = dx / d;
+      inp.moveY = dy / d;
+      if (this.target && this.targetVisible) this.aimAtPoint(dt, this.target.x, this.target.y);
+      return;
+    }
 
     // 2. Combat
     const t = this.target;
@@ -525,6 +548,7 @@ export class BotBrain {
     else if (p.hp < 70) order.push('bandage', 'medkit');
     if (p.shield < 30) order.push('shieldL', 'shieldS');
     else if (p.shield < 50) order.push('shieldS');
+    if (p.hp < 85) order.push('soda');
     for (const k of order) {
       if (w.canUse(p, k)) {
         p.input.use = k;
@@ -611,8 +635,12 @@ export class BotBrain {
         this.grenadeT = 6 + this.rng.range(0, 5);
       } else this.grenadeT = 1.5;
     }
-    // Piège en fuite
+    // Piège ou fumigène en fuite
     if (scared && p.items.trap > 0 && d < 260 && this.rng.chance(0.05)) inp.use = 'trap';
+    else if (scared && p.items.smoke > 0 && d < 400 && this.rng.chance(0.04)) {
+      inp.use = 'smoke';
+      inp.aimDist = 60;
+    }
     // Soins d'urgence derrière un obstacle (si l'ennemi est loin)
     if (!hasGun && p.hp < 50 && d > 350) this.tryHeal();
   }

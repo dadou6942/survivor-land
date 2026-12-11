@@ -32,6 +32,10 @@ export interface Player {
   isBot: boolean;
   skin: string;
   cloth: string;
+  /** Accessoire de tête (voir cosmetics.ts). */
+  hat: string;
+  /** Motif de la tenue. */
+  outfit: string;
 
   x: number;
   y: number;
@@ -61,6 +65,8 @@ export interface Player {
   using: { kind: ConsumableKind; t: number; dur: number } | null;
   rootT: number;
   fireLatch: boolean;
+  /** Effet de la boisson énergisante (s restantes). */
+  boostT: number;
 
   // Animation / retour visuel
   swingT: number;
@@ -100,6 +106,10 @@ export interface Bullet {
   color: string;
   alive: boolean;
   width: number;
+  /** Rayon d'explosion à l'impact (roquette). */
+  explode?: number;
+  /** Apparence du projectile. */
+  look?: 'bullet' | 'bolt' | 'rocket';
 }
 
 export interface Grenade {
@@ -116,6 +126,18 @@ export interface Grenade {
   flightDur: number;
   fuse: number;
   alive: boolean;
+  /** Grenade explosive ou fumigène. */
+  kind: 'frag' | 'smoke';
+}
+
+/** Nuage de fumée : cache les joueurs et bloque la vue des bots. */
+export interface Smoke {
+  id: number;
+  x: number;
+  y: number;
+  r: number;
+  t: number;
+  life: number;
 }
 
 export interface Trap {
@@ -144,4 +166,5 @@ export type GameEvent =
   | { type: 'trapTriggered'; x: number; y: number; victim: Player }
   | { type: 'zoneTick'; p: Player; dmg: number }
   | { type: 'banner'; text: string }
+  | { type: 'supplyLanded'; x: number; y: number }
   | { type: 'win'; p: Player };

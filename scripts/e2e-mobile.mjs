@@ -76,6 +76,24 @@ try {
   await page.tap('.modal .panel > .btn');
   log(!(await visible(page, '.modal')), 'fenêtre Options fermée');
 
+  // Garde-robe : accessoires de base libres, les autres verrouillés au départ
+  await expectTouchable(page, '#m-wardrobe', 'Bouton Garde-robe');
+  await page.tap('#m-wardrobe');
+  log(await visible(page, '.modal .wardrobe'), 'garde-robe ouverte');
+  const locked = await page.$$eval('#w-hat .chip.locked', (l) => l.length);
+  log(locked >= 4, `chapeaux à débloquer verrouillés (${locked})`);
+  await page.tap('#w-hat .chip.locked', { force: true });
+  log(await page.$eval('#w-hat .chip.on', (e) => e.dataset.id) === 'none', 'un chapeau verrouillé ne se sélectionne pas');
+  log((await page.textContent('#w-count')).includes('pour le débloquer'), 'toucher un chapeau verrouillé explique comment l’obtenir');
+  await expectTouchable(page, '#w-hat .chip[data-id="cap"]', 'Chapeau Casquette');
+  await page.tap('#w-hat .chip[data-id="cap"]');
+  await page.tap('#w-outfit .chip[data-id="stripes"]');
+  const prof = await page.evaluate(() => JSON.parse(localStorage.getItem('survivor-land:profile') || '{}'));
+  log(prof.hat === 'cap' && prof.outfit === 'stripes', 'accessoires enregistrés dans le profil');
+  await expectTouchable(page, '.modal .panel > .btn', 'Fermer la garde-robe');
+  await page.tap('.modal .panel > .btn');
+  log(!(await visible(page, '.modal')), 'garde-robe fermée');
+
   await page.tap('#m-play');
   log(await waitFor(page, () => getComputedStyle(document.querySelector('#touch')).display === 'block'), 'contrôles tactiles affichés');
   log(await visible(page, '#h-tuto'), 'tutoriel affiché au premier lancement');

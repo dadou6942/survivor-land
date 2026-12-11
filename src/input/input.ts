@@ -103,6 +103,7 @@ export class InputManager {
       case ' ': this.pending.jump = true; break;
       case 'g': this.pending.use = 'grenade'; break;
       case 't': this.pending.use = 'trap'; break;
+      case 'f': this.pending.use = 'smoke'; break;
       case 'h': this.cb.onSmartHeal(); break;
       case 'm':
       case 'Tab': this.cb.onMap(); break;
@@ -114,6 +115,7 @@ export class InputManager {
       case 'Digit5': this.pending.use = 'medkit'; break;
       case 'Digit6': this.pending.use = 'shieldS'; break;
       case 'Digit7': this.pending.use = 'shieldL'; break;
+      case 'Digit8': this.pending.use = 'soda'; break;
       default: break;
     }
   }

@@ -90,6 +90,67 @@ export function drawWeaponShape(ctx: CanvasRenderingContext2D, kind: WeaponKind)
       ctx.fill();
       ctx.stroke();
       break;
+    case 'revolver':
+      rect(-3, -1.5, 6, 8, '#5b3a22');
+      rect(-1, -3, d.length - 2, 5, d.color);
+      ctx.fillStyle = '#6d757e';
+      ctx.beginPath();
+      ctx.arc(6, -0.5, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      break;
+    case 'lmg':
+      rect(-10, -3, 11, 7, '#2e3329');
+      rect(0, -3.8, d.length - 10, 7.6, d.color);
+      rect(d.length - 12, -1.8, 14, 3.6, '#22261f');
+      rect(8, 3.5, 10, 8, '#5b5f45');
+      rect(4, -6, 14, 2.6, '#22261f');
+      break;
+    case 'crossbow':
+      rect(-8, -2.4, 26, 4.8, d.color);
+      ctx.strokeStyle = '#3b2a1a';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(14, 0, 11, -1.25, 1.25);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(240,240,240,0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(14 + Math.cos(-1.25) * 11, Math.sin(-1.25) * 11);
+      ctx.lineTo(6, 0);
+      ctx.lineTo(14 + Math.cos(1.25) * 11, Math.sin(1.25) * 11);
+      ctx.stroke();
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 1.6;
+      rect(6, -1, d.length - 4, 2, '#c9a36b');
+      break;
+    case 'rocket':
+      rect(-6, 2, 6, 8, '#2b2f33');
+      rect(-12, -4.6, d.length + 4, 9.2, d.color);
+      rect(-14, -5.4, 5, 10.8, '#2f3b27');
+      rect(d.length - 10, -5.4, 6, 10.8, '#2f3b27');
+      ctx.fillStyle = '#e0503a';
+      ctx.beginPath();
+      ctx.moveTo(d.length - 4, -3.6);
+      ctx.lineTo(d.length + 4, 0);
+      ctx.lineTo(d.length - 4, 3.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    case 'katana':
+      rect(-6, -1.8, 12, 3.6, '#2b2233');
+      rect(5, -3.6, 2.6, 7.2, '#c9a24a');
+      ctx.fillStyle = d.color;
+      ctx.beginPath();
+      ctx.moveTo(7.6, -1.8);
+      ctx.lineTo(d.length - 2, -1.2);
+      ctx.quadraticCurveTo(d.length + 3, 0.2, d.length - 2, 1.4);
+      ctx.lineTo(7.6, 1.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
     case 'pan':
       rect(-4, -1.8, 18, 3.6, '#2a2c30');
       ctx.fillStyle = '#44484e';
@@ -151,7 +212,11 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, p: Player, o: PlayerDr
   ctx.beginPath();
   ctx.arc(0, 0, 15.5, 0, Math.PI * 2);
   ctx.fill();
+  if (p.outfit !== 'plain') drawOutfit(ctx, p.outfit, p.cloth);
   ctx.lineWidth = 2.6;
+  ctx.strokeStyle = OUTLINE;
+  ctx.beginPath();
+  ctx.arc(0, 0, 15.5, 0, Math.PI * 2);
   ctx.stroke();
   // reflet
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
@@ -227,7 +292,26 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, p: Player, o: PlayerDr
     ctx.arc(7.6, 3.2 * s, 0.7, 0, Math.PI * 2);
     ctx.fill();
   }
+  if (p.hat !== 'none') drawHat(ctx, p.hat, p.cloth);
   ctx.restore();
+
+  // Boisson énergisante : traînée d'éclairs
+  if (p.boostT > 0 && Math.hypot(p.vx, p.vy) > 60) {
+    ctx.save();
+    ctx.globalAlpha = o.alpha * 0.5;
+    ctx.strokeStyle = '#ffcf3a';
+    ctx.lineWidth = 2.4;
+    const sp = Math.hypot(p.vx, p.vy);
+    const bx = -p.vx / sp;
+    const by = -p.vy / sp;
+    for (const k of [-7, 7]) {
+      ctx.beginPath();
+      ctx.moveTo(p.x + bx * 18 - by * k, p.y + by * 18 + bx * k);
+      ctx.lineTo(p.x + bx * 34 - by * k * 1.3, p.y + by * 34 + bx * k * 1.3);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   // Flash de dégâts
   if (p.hitFlash > 0) {
@@ -287,6 +371,175 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, p: Player, o: PlayerDr
   }
 
   if (o.showLabel) drawLabel(ctx, p, o.local);
+}
+
+/** Motif de tenue, dessiné dans le cercle du corps (repère tourné, face vers +x). */
+function drawOutfit(ctx: CanvasRenderingContext2D, outfit: string, cloth: string): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, 15.5, 0, Math.PI * 2);
+  ctx.clip();
+  if (outfit === 'stripes') {
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    for (const x of [-11, -3, 5]) ctx.fillRect(x, -16, 4, 32);
+  } else if (outfit === 'camo') {
+    const blobs: [number, number, number, string][] = [
+      [-8, -6, 6, shade(cloth, -50)], [4, 8, 5.5, shade(cloth, 40)], [-2, 6, 4, shade(cloth, -70)],
+      [6, -9, 4.5, shade(cloth, -35)], [-10, 7, 4, shade(cloth, 30)],
+    ];
+    for (const [x, y, r, c] of blobs) {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (outfit === 'star') {
+    ctx.fillStyle = '#ffd93d';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const r = i % 2 === 0 ? 8 : 3.4;
+      ctx.lineTo(-9 + Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Accessoire de tête, centré sur la tête (1, 0), rayon 10,5. */
+function drawHat(ctx: CanvasRenderingContext2D, hat: string, cloth: string): void {
+  ctx.save();
+  ctx.translate(1, 0);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = OUTLINE;
+  const circle = (x: number, y: number, r: number, c: string): void => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+  switch (hat) {
+    case 'cap': {
+      ctx.fillStyle = shade(cloth, -20);
+      ctx.beginPath();
+      ctx.ellipse(8, 0, 7.5, 8.5, 0, -Math.PI / 2, Math.PI / 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = cloth;
+      ctx.beginPath();
+      ctx.arc(-1, 0, 10, Math.PI * 0.5, Math.PI * 1.5);
+      ctx.lineTo(4, -10);
+      ctx.lineTo(4, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'beanie':
+      ctx.fillStyle = '#c0392b';
+      ctx.beginPath();
+      ctx.arc(0, 0, 10.5, Math.PI * 0.42, Math.PI * 1.58);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.fillRect(-3, -9.5, 2.4, 19);
+      circle(-6, 0, 3.4, '#f4f4f4');
+      break;
+    case 'bandana':
+      ctx.fillStyle = '#d63031';
+      ctx.beginPath();
+      ctx.arc(0, 0, 11, Math.PI * 0.62, Math.PI * 1.38);
+      ctx.arc(0, 0, 6, Math.PI * 1.38, Math.PI * 0.62, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-10, 0);
+      ctx.lineTo(-17, -4);
+      ctx.lineTo(-16, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    case 'cowboy':
+      ctx.fillStyle = '#8a5a2b';
+      ctx.beginPath();
+      ctx.ellipse(-1, 0, 15, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      circle(-1, 0, 8.5, '#a06a35');
+      ctx.strokeStyle = '#3b2412';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(-1, 0, 8.5, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'party': {
+      ctx.fillStyle = '#ff6fa8';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd93d';
+      ctx.lineWidth = 2;
+      for (const r of [3.5, 6.5]) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = OUTLINE;
+      circle(0, 0, 2.4, '#7be07f');
+      break;
+    }
+    case 'helmet':
+      circle(0, 0, 12, '#5b6b3a');
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.beginPath();
+      ctx.arc(-2, -3, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#3b4626';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'viking':
+      ctx.fillStyle = '#f1e6c8';
+      for (const s of [1, -1]) {
+        ctx.beginPath();
+        ctx.moveTo(-2, s * 8);
+        ctx.quadraticCurveTo(-4, s * 20, 6, s * 21);
+        ctx.quadraticCurveTo(0, s * 15, 3, s * 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      circle(0, 0, 10.8, '#8f979e');
+      ctx.fillStyle = '#6b7178';
+      ctx.fillRect(-1.5, -10.5, 3, 21);
+      break;
+    case 'crown': {
+      ctx.fillStyle = '#ffcc2e';
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        const r = i % 2 === 0 ? 11.5 : 7.5;
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      circle(0, 0, 3, '#e74c3c');
+      break;
+    }
+    default:
+      break;
+  }
+  ctx.restore();
 }
 
 function drawHand(ctx: CanvasRenderingContext2D, x: number, y: number, skin: string): void {
@@ -475,6 +728,44 @@ export function drawCrate(ctx: CanvasRenderingContext2D, o: Obstacle, time: numb
     ctx.lineTo(x + 9, o.y + 24);
     ctx.stroke();
   }
+}
+
+/** Caisse de ravitaillement (posée), ou en vol si `lift` > 0. */
+export function drawSupplyCrate(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, time: number, hitT = -9, damaged = false): void {
+  const w = time - hitT < 0.2 ? Math.sin((time - hitT) * 70) * 3 : 0;
+  ctx.save();
+  ctx.translate(x + w, y);
+  ctx.fillStyle = '#2f6fd6';
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.roundRect(-s, -s, s * 2, s * 2, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffd93d';
+  ctx.fillRect(-s, -4, s * 2, 8);
+  ctx.fillRect(-4, -s, 8, s * 2);
+  ctx.strokeRect(-s, -4, s * 2, 8);
+  ctx.strokeRect(-4, -s, 8, s * 2);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+    const r = i % 2 === 0 ? 7 : 3;
+    ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fill();
+  if (damaged) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-s + 5, -s + 4);
+    ctx.lineTo(-s + 13, -s + 14);
+    ctx.lineTo(-s + 8, -s + 22);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function drawBarrel(ctx: CanvasRenderingContext2D, o: Obstacle, time: number): void {
@@ -766,6 +1057,34 @@ function drawLootIcon(ctx: CanvasRenderingContext2D, item: LootItem): void {
         ctx.beginPath();
         ctx.ellipse(-2.5, -2, 1.8, 3.2, 0.4, 0, Math.PI * 2);
         ctx.fill();
+      } else if (kind === 'soda') {
+        ctx.fillStyle = '#ffcf3a';
+        ctx.beginPath();
+        ctx.roundRect(-5.5, -9, 11, 18, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#2b2b2b';
+        ctx.beginPath();
+        ctx.moveTo(1.5, -6);
+        ctx.lineTo(-3, 1);
+        ctx.lineTo(0, 1);
+        ctx.lineTo(-1.5, 6);
+        ctx.lineTo(3, -1);
+        ctx.lineTo(0, -1);
+        ctx.closePath();
+        ctx.fill();
+      } else if (kind === 'smoke') {
+        ctx.fillStyle = '#9aa3ad';
+        ctx.beginPath();
+        ctx.roundRect(-6, -8, 12, 17, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#e8edf2';
+        for (const [x, y, r] of [[-4, -10, 4], [2, -12, 5], [6, -8, 3.5]]) {
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (kind === 'grenade') {
         ctx.fillStyle = '#6b7d3a';
         ctx.beginPath();

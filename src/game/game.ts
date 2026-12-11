@@ -16,6 +16,7 @@ export interface GameSettings {
   skin: string;
   cloth: string;
   hat?: string;
+  outfit?: string;
   seed?: number;
 }
 
@@ -59,7 +60,7 @@ export class Game {
   constructor(private canvas: HTMLCanvasElement, hudRoot: HTMLElement, opts: GameSettings, handlers: GameHandlers) {
     const seed = opts.seed ?? Math.floor(Math.random() * 1e9);
     this.world = new World({
-      seed, withHuman: true, humanName: opts.name, skin: opts.skin, cloth: opts.cloth, hat: opts.hat,
+      seed, withHuman: true, humanName: opts.name, skin: opts.skin, cloth: opts.cloth, hat: opts.hat, outfit: opts.outfit,
       playerCount: settings.players, difficulty: settings.difficulty as Difficulty,
     });
     this.renderer = new Renderer(canvas, this.world);
@@ -86,8 +87,8 @@ export class Game {
     this.touch = new TouchControls(hudRoot, {
       pickup: () => this.input.queuePickup(),
       reload: () => this.input.queueReload(),
-      swap: () => this.input.queueSlot((this.world.human!.sel + 1) % 3),
       grenade: () => this.input.queueUse('grenade'),
+      smoke: () => this.input.queueUse('smoke'),
       trap: () => this.input.queueUse('trap'),
       heal: () => this.smartHeal(),
       jump: () => this.input.queueJump(),
@@ -253,8 +254,9 @@ export class Game {
       pickup: human.state === 'alive' && w.nearestLoot(human.x, human.y, 56) !== null,
       jump: human.state === 'plane' && w.canJump(),
       airborne,
-      heals: human.items.bandage + human.items.medkit + human.items.shieldS + human.items.shieldL,
+      heals: human.items.bandage + human.items.medkit + human.items.shieldS + human.items.shieldL + human.items.soda,
       grenades: human.items.grenade,
+      smokes: human.items.smoke,
       traps: human.items.trap,
     });
     if (this.tutorial && !this.paused) this.tutorial.update(dt, human, touchMode, this.input.autoFire);
@@ -274,6 +276,7 @@ export class Game {
       const d = Math.hypot(dx, dy);
       if (d > range) continue;
       if (e.inBush && d > 150 && w.time - e.lastShotAt > 1.2) continue;
+      if (d > 110 && w.smokes.length && (w.inSmoke(e.x, e.y) || w.smokeBlocks(p.x, p.y, e.x, e.y))) continue;
       let score = d;
       if (angle !== null) {
         const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - angle), Math.cos(Math.atan2(dy, dx) - angle)));
